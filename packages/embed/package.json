@@ -1,0 +1,34 @@
+{
+  "name": "@blua/embed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "./src/register.ts"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./element": {
+      "types": "./src/blua-comments.ts",
+      "default": "./src/blua-comments.ts"
+    },
+    "./register": {
+      "types": "./src/register.ts",
+      "default": "./src/register.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint src test",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@blua/domain": "workspace:*",
+    "lit": "3.3.3",
+    "lucide": "1.28.0"
+  }
+}
