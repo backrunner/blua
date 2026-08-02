@@ -1,0 +1,120 @@
+<script lang="ts">
+  import { resolve } from '$app/paths';
+  import { page } from '$app/state';
+  import { ArrowLeft, CloudRainWind } from 'lucide-svelte';
+</script>
+
+<svelte:head>
+  <title>Error {page.status} | Blua</title>
+</svelte:head>
+
+<main class="error-page">
+  <div class="error-mark" aria-hidden="true">
+    <CloudRainWind size={22} strokeWidth={2} />
+  </div>
+  <p class="error-code">Error {page.status}</p>
+  <h1>{page.error?.message ?? 'Request failed'}</h1>
+  <p class="error-copy">The requested view could not be loaded.</p>
+  <a href={resolve('/')}>
+    <ArrowLeft size={17} strokeWidth={2} aria-hidden="true" />
+    Return to system status
+  </a>
+</main>
+
+<style>
+  .error-page {
+    display: grid;
+    min-height: calc(100vh - 106px);
+    place-content: center;
+    justify-items: center;
+    padding: 48px 24px;
+    text-align: center;
+  }
+
+  .error-mark {
+    display: grid;
+    width: 60px;
+    height: 60px;
+    margin-block-end: 22px;
+    place-items: center;
+    border: 1px solid color-mix(in oklch, var(--danger) 16%, var(--line));
+    border-radius: var(--radius-card);
+    background: var(--danger-soft);
+    color: var(--danger);
+    box-shadow: var(--shadow-control);
+  }
+
+  .error-code {
+    margin: 0;
+    color: var(--danger);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 750;
+  }
+
+  h1 {
+    max-width: 24ch;
+    margin: 8px 0 0;
+    font-size: 32px;
+    font-weight: 780;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+
+  .error-copy {
+    max-width: 50ch;
+    margin: 10px 0 24px;
+    color: var(--ink-muted);
+    font-size: 15px;
+    text-wrap: pretty;
+  }
+
+  a {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 16px;
+    border-radius: var(--radius-control);
+    background: var(--accent);
+    color: white;
+    font-size: 14px;
+    font-weight: 750;
+    text-decoration: none;
+    box-shadow: 0 5px 14px color-mix(in oklch, var(--accent) 24%, transparent);
+  }
+
+  a:hover {
+    background: var(--accent-hover);
+    color: white;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    a {
+      transition:
+        background-color 140ms ease-out,
+        scale 140ms ease-out;
+    }
+
+    a:active {
+      scale: 0.96;
+    }
+  }
+
+  @media (max-width: 56rem) {
+    .error-page {
+      min-height: 55vh;
+    }
+  }
+
+  @media (max-width: 27rem) {
+    .error-page {
+      padding-inline: 20px;
+    }
+
+    h1 {
+      font-size: 27px;
+    }
+  }
+</style>

@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "blua-admin-types",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "APP_VERSION": "0.0.0",
+    "ENVIRONMENT": "development",
+  },
+  "services": [
+    {
+      "binding": "API",
+      "service": "blua-api-dev",
+    },
+  ],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": ".svelte-kit/cloudflare",
+    "run_worker_first": true,
+  },
+}

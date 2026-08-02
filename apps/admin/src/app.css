@@ -1,0 +1,148 @@
+:root {
+  color-scheme: light;
+  font-family:
+    ui-rounded,
+    'SF Pro Rounded',
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI Variable',
+    'Segoe UI',
+    sans-serif;
+  font-synthesis: none;
+  --font-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --canvas: oklch(0.982 0.009 90);
+  --surface: oklch(1 0 0);
+  --surface-muted: oklch(0.968 0.012 85);
+  --surface-hover: oklch(0.955 0.018 60);
+  --ink: oklch(0.33 0.02 60);
+  --ink-muted: oklch(0.5 0.02 60);
+  --ink-subtle: oklch(0.57 0.018 60);
+  --line: oklch(0.915 0.014 75);
+  --line-strong: oklch(0.86 0.016 75);
+  --accent: oklch(0.68 0.14 12);
+  --accent-strong: oklch(0.56 0.15 12);
+  --accent-hover: oklch(0.62 0.155 12);
+  --accent-soft: oklch(0.955 0.028 12);
+  --pink-soft: oklch(0.93 0.04 12);
+  --pink-strong: oklch(0.52 0.12 12);
+  --mint-soft: oklch(0.93 0.04 165);
+  --mint-strong: oklch(0.5 0.11 165);
+  --sky-soft: oklch(0.93 0.04 235);
+  --sky-strong: oklch(0.5 0.11 235);
+  --lilac-soft: oklch(0.93 0.04 300);
+  --lilac-strong: oklch(0.52 0.11 300);
+  --butter-soft: oklch(0.94 0.05 85);
+  --butter-strong: oklch(0.52 0.11 75);
+  --focus-ring: oklch(0.62 0.14 12);
+  --success: oklch(0.52 0.11 160);
+  --success-soft: oklch(0.94 0.04 160);
+  --warning: oklch(0.55 0.11 70);
+  --warning-soft: oklch(0.95 0.045 85);
+  --danger: oklch(0.58 0.16 18);
+  --danger-soft: oklch(0.95 0.03 18);
+  --radius-control: 12px;
+  --radius-card: 18px;
+  --shadow-control: 0 1px 2px oklch(0.4 0.03 40 / 0.06), 0 4px 14px oklch(0.4 0.03 40 / 0.07);
+  --shadow-card: 0 1px 2px oklch(0.4 0.03 40 / 0.05), 0 10px 30px oklch(0.4 0.03 40 / 0.08);
+  --shadow-card-hover: 0 2px 5px oklch(0.4 0.03 40 / 0.06), 0 14px 34px oklch(0.4 0.03 40 / 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: oklch(0.235 0.012 55);
+    --surface: oklch(0.27 0.013 55);
+    --surface-muted: oklch(0.3 0.014 55);
+    --surface-hover: oklch(0.33 0.015 55);
+    --ink: oklch(0.94 0.008 75);
+    --ink-muted: oklch(0.78 0.01 70);
+    --ink-subtle: oklch(0.7 0.012 70);
+    --line: oklch(0.35 0.015 55);
+    --line-strong: oklch(0.42 0.016 55);
+    --accent: oklch(0.78 0.11 12);
+    --accent-strong: oklch(0.84 0.09 12);
+    --accent-hover: oklch(0.83 0.1 12);
+    --accent-soft: oklch(0.32 0.03 12);
+    --pink-soft: oklch(0.33 0.035 12);
+    --pink-strong: oklch(0.8 0.1 12);
+    --mint-soft: oklch(0.33 0.035 165);
+    --mint-strong: oklch(0.8 0.09 165);
+    --sky-soft: oklch(0.33 0.035 235);
+    --sky-strong: oklch(0.8 0.09 235);
+    --lilac-soft: oklch(0.33 0.035 300);
+    --lilac-strong: oklch(0.8 0.09 300);
+    --butter-soft: oklch(0.34 0.035 85);
+    --butter-strong: oklch(0.82 0.09 80);
+    --focus-ring: oklch(0.78 0.11 12);
+    --success: oklch(0.76 0.1 160);
+    --success-soft: oklch(0.32 0.03 160);
+    --warning: oklch(0.78 0.1 75);
+    --warning-soft: oklch(0.34 0.03 80);
+    --danger: oklch(0.74 0.13 18);
+    --danger-soft: oklch(0.34 0.035 18);
+    --shadow-control: 0 1px 2px oklch(0.1 0.01 40 / 0.45), 0 4px 14px oklch(0.1 0.01 40 / 0.5);
+    --shadow-card: 0 1px 2px oklch(0.1 0.01 40 / 0.4), 0 10px 30px oklch(0.1 0.01 40 / 0.5);
+    --shadow-card-hover: 0 2px 5px oklch(0.1 0.01 40 / 0.45), 0 14px 34px oklch(0.1 0.01 40 / 0.55);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  letter-spacing: 0;
+}
+
+html {
+  min-width: 320px;
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+a {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: color-mix(in oklch, var(--accent) 14%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: from-font;
+  text-underline-position: from-font;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:focus-within {
+    scroll-behavior: smooth;
+  }
+}

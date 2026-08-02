@@ -1,0 +1,29 @@
+{
+  "name": "@blua/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite dev --host 127.0.0.1 --port 5173",
+    "dev:worker": "pnpm build && wrangler dev --port 5173",
+    "lint": "eslint src vite.config.ts svelte.config.js",
+    "test": "vitest run",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "types": "wrangler types worker-configuration.d.ts --config wrangler.types.jsonc --include-runtime false",
+    "types:check": "wrangler types worker-configuration.d.ts --config wrangler.types.jsonc --include-runtime false --check"
+  },
+  "dependencies": {
+    "@blua/contracts": "workspace:*",
+    "@blua/embed": "workspace:*",
+    "@blua/security": "workspace:*",
+    "lucide-svelte": "1.0.1"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-cloudflare": "7.2.9",
+    "@sveltejs/kit": "2.70.2",
+    "@sveltejs/vite-plugin-svelte": "7.2.0",
+    "svelte": "5.56.8",
+    "vite": "8.2.0"
+  }
+}
