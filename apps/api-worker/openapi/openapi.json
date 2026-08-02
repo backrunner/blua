@@ -1,0 +1,760 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Blua API",
+    "version": "0.0.0",
+    "description": "Cloudflare-native comment service API"
+  },
+  "components": {
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "degraded"] },
+          "service": { "type": "string", "enum": ["api", "assets", "jobs"] },
+          "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "environment": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "requestId": { "type": "string", "pattern": "^req_[A-Za-z0-9_-]{16,80}$" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "status": { "type": "string", "enum": ["ok", "failed"] }
+              },
+              "required": ["name", "status"],
+              "additionalProperties": false
+            },
+            "maxItems": 10
+          }
+        },
+        "required": ["status", "service", "version", "environment", "requestId", "timestamp"],
+        "additionalProperties": false
+      },
+      "PublicBootstrapResponse": {
+        "type": "object",
+        "properties": {
+          "site": { "$ref": "#/components/schemas/SitePublic" },
+          "page": { "$ref": "#/components/schemas/PagePublic" },
+          "threads": { "$ref": "#/components/schemas/ThreadPage" },
+          "serverTime": { "type": "string", "format": "date-time" }
+        },
+        "required": ["site", "page", "threads", "serverTime"],
+        "additionalProperties": false
+      },
+      "SitePublic": {
+        "type": "object",
+        "properties": {
+          "key": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "locale": { "type": "string", "minLength": 1, "maxLength": 35 },
+          "configVersion": { "type": "integer", "minimum": 0 },
+          "features": {
+            "type": "object",
+            "properties": {
+              "guestCommenting": { "type": "boolean" },
+              "voting": { "type": "boolean" }
+            },
+            "required": ["guestCommenting", "voting"],
+            "additionalProperties": false
+          },
+          "challenge": { "$ref": "#/components/schemas/SiteChallenge" }
+        },
+        "required": ["key", "name", "locale", "configVersion", "features"],
+        "additionalProperties": false
+      },
+      "SiteChallenge": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string", "enum": ["turnstile"] },
+          "siteKey": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "mode": { "type": "string", "enum": ["managed", "non-interactive"] }
+        },
+        "required": ["provider", "siteKey", "mode"],
+        "additionalProperties": false
+      },
+      "PagePublic": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "key": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "title": { "type": "string", "nullable": true, "maxLength": 300 },
+          "canonicalUrl": { "type": "string", "nullable": true, "format": "uri" },
+          "status": { "type": "string", "enum": ["active", "locked", "hidden"] },
+          "commentCount": { "type": "integer", "minimum": 0 },
+          "rootCount": { "type": "integer", "minimum": 0 },
+          "lastCommentedAt": { "type": "string", "nullable": true, "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "key",
+          "title",
+          "canonicalUrl",
+          "status",
+          "commentCount",
+          "rootCount",
+          "lastCommentedAt"
+        ],
+        "additionalProperties": false
+      },
+      "ThreadPage": {
+        "type": "object",
+        "properties": {
+          "roots": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/CommentPublic" },
+            "maxItems": 100
+          },
+          "repliesByRoot": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "$ref": "#/components/schemas/CommentPublic" },
+              "maxItems": 100
+            }
+          },
+          "nextCursor": { "type": "string", "nullable": true, "minLength": 1 },
+          "totalRoots": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["roots", "repliesByRoot", "nextCursor", "totalRoots"],
+        "additionalProperties": false
+      },
+      "CommentPublic": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "pageId": { "type": "string", "minLength": 1 },
+          "parentId": { "type": "string", "nullable": true, "minLength": 1 },
+          "rootId": { "type": "string", "minLength": 1 },
+          "replyToId": { "type": "string", "nullable": true, "minLength": 1 },
+          "depth": { "type": "integer", "minimum": 0 },
+          "author": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "maxLength": 80 },
+              "websiteUrl": { "type": "string", "format": "uri" },
+              "badge": { "type": "string", "minLength": 1, "maxLength": 40 }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          },
+          "safeHtml": { "type": "string" },
+          "plainText": { "type": "string" },
+          "status": { "type": "string", "enum": ["published", "pending", "deleted"] },
+          "upVotes": { "type": "integer", "minimum": 0 },
+          "downVotes": { "type": "integer", "minimum": 0 },
+          "replyCount": { "type": "integer", "minimum": 0 },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "viewerVote": { "type": "string", "nullable": true, "enum": ["up", "down", null] },
+          "ownComment": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "pageId",
+          "parentId",
+          "rootId",
+          "replyToId",
+          "depth",
+          "author",
+          "safeHtml",
+          "plainText",
+          "status",
+          "upVotes",
+          "downVotes",
+          "replyCount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "format": "uri" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+          "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,79}$" },
+          "detail": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "instance": { "type": "string", "maxLength": 500 },
+          "requestId": { "type": "string", "pattern": "^req_[A-Za-z0-9_-]{16,80}$" },
+          "retryAfter": { "type": "integer", "minimum": 0 },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "array",
+                  "items": { "anyOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] },
+                  "maxItems": 20
+                },
+                "reason": { "type": "string", "minLength": 1, "maxLength": 80 }
+              },
+              "required": ["path", "reason"],
+              "additionalProperties": false
+            },
+            "maxItems": 100,
+            "default": []
+          }
+        },
+        "required": ["type", "title", "status", "code", "detail", "instance", "requestId"],
+        "additionalProperties": false
+      },
+      "CommentListResponse": {
+        "type": "object",
+        "properties": {
+          "threads": { "$ref": "#/components/schemas/ThreadPage" },
+          "page": { "$ref": "#/components/schemas/PagePublic" }
+        },
+        "required": ["threads", "page"],
+        "additionalProperties": false
+      },
+      "CommentRepliesResponse": {
+        "type": "object",
+        "properties": {
+          "replies": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/CommentPublic" },
+            "maxItems": 100
+          },
+          "nextCursor": { "type": "string", "nullable": true, "minLength": 1 }
+        },
+        "required": ["replies", "nextCursor"],
+        "additionalProperties": false
+      },
+      "CreateCommentResponse": {
+        "type": "object",
+        "properties": {
+          "comment": { "$ref": "#/components/schemas/CommentPublic" },
+          "disposition": { "type": "string", "enum": ["published", "pending"] },
+          "guestToken": { "type": "string", "minLength": 1 }
+        },
+        "required": ["comment", "disposition"],
+        "additionalProperties": false
+      },
+      "CreateCommentRequest": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string", "minLength": 1, "maxLength": 500 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "canonicalUrl": { "type": "string", "format": "uri" }
+            },
+            "required": ["key"],
+            "additionalProperties": false
+          },
+          "parentId": { "type": "string", "nullable": true, "minLength": 1 },
+          "replyToId": { "type": "string", "nullable": true, "minLength": 1 },
+          "content": {
+            "type": "object",
+            "properties": {
+              "format": { "type": "string", "enum": ["markdown"] },
+              "value": { "type": "string", "minLength": 1, "maxLength": 10000 }
+            },
+            "required": ["format", "value"],
+            "additionalProperties": false
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "websiteUrl": { "type": "string", "format": "uri" }
+            },
+            "required": ["displayName"],
+            "additionalProperties": false
+          },
+          "challenge": { "$ref": "#/components/schemas/Challenge" },
+          "client": {
+            "type": "object",
+            "properties": {
+              "sdkVersion": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "timeToSubmitMs": { "type": "integer", "minimum": 0 },
+              "honeypot": { "type": "string", "maxLength": 200 }
+            },
+            "required": ["sdkVersion"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["page", "content", "client"],
+        "additionalProperties": false
+      },
+      "Challenge": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string", "enum": ["turnstile"] },
+          "token": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "action": { "type": "string", "enum": ["comment-create"] }
+        },
+        "required": ["provider", "token", "action"],
+        "additionalProperties": false
+      },
+      "CommentResponse": {
+        "type": "object",
+        "properties": { "comment": { "$ref": "#/components/schemas/CommentPublic" } },
+        "required": ["comment"],
+        "additionalProperties": false
+      },
+      "UpdateCommentRequest": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "object",
+            "properties": {
+              "format": { "type": "string", "enum": ["markdown"] },
+              "value": { "type": "string", "minLength": 1, "maxLength": 10000 }
+            },
+            "required": ["format", "value"],
+            "additionalProperties": false
+          },
+          "version": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["content", "version"],
+        "additionalProperties": false
+      },
+      "VoteRequest": {
+        "type": "object",
+        "properties": { "value": { "type": "string", "enum": ["up", "down"] } },
+        "required": ["value"],
+        "additionalProperties": false
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Check whether the API Worker can serve requests",
+        "responses": {
+          "200": {
+            "description": "The Worker runtime is live",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/health/storage": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Check the control and primary data stores",
+        "responses": {
+          "200": {
+            "description": "All required storage bindings are ready",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } }
+            }
+          },
+          "503": {
+            "description": "At least one required storage binding is unavailable",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/bootstrap": {
+      "get": {
+        "tags": ["Comments"],
+        "summary": "Load the public site/page/thread bootstrap for an embed page",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 500 },
+            "required": true,
+            "name": "pageKey",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "maxLength": 300 },
+            "required": false,
+            "name": "pageTitle",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["newest", "oldest"], "default": "newest" },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public bootstrap payload",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PublicBootstrapResponse" }
+              }
+            }
+          },
+          "304": { "description": "Unchanged since the provided ETag" },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments": {
+      "get": {
+        "tags": ["Comments"],
+        "summary": "Paginate root comments of a page with a signed keyset cursor",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 500 },
+            "required": true,
+            "name": "pageKey",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["newest", "oldest"], "default": "newest" },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          { "schema": { "type": "string" }, "required": false, "name": "cursor", "in": "query" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of root threads",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CommentListResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Comments"],
+        "summary": "Create a comment or reply (idempotent)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateCommentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Comment created (or idempotent replay)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateCommentResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "409": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments/{commentId}/replies": {
+      "get": {
+        "tags": ["Comments"],
+        "summary": "Paginate replies of a root comment (or children of a comment)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "required": true,
+            "name": "commentId",
+            "in": "path"
+          },
+          { "schema": { "type": "string" }, "required": false, "name": "cursor", "in": "query" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of replies, oldest first",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CommentRepliesResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments/{commentId}": {
+      "patch": {
+        "tags": ["Comments"],
+        "summary": "Edit an own comment within the edit window",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "required": true,
+            "name": "commentId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateCommentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated comment",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CommentResponse" } }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "409": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Comments"],
+        "summary": "Delete an own comment (tombstone when it has replies)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "required": true,
+            "name": "commentId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "Comment deleted or tombstoned" },
+          "403": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments/{commentId}/vote": {
+      "put": {
+        "tags": ["Comments"],
+        "summary": "Set or switch the caller vote on a comment",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "required": true,
+            "name": "commentId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/VoteRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The comment with updated counters and viewer vote",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CommentResponse" } }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["Comments"],
+        "summary": "Remove the caller vote from a comment (idempotent)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": true,
+            "name": "siteKey",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "required": true,
+            "name": "commentId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment with updated counters",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CommentResponse" } }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

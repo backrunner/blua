@@ -1,0 +1,44 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "blua-api-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "APP_VERSION": "0.0.0",
+    "ENVIRONMENT": "development",
+    // Dev-only placeholder so local/test runs have a cursor signing key.
+    // Production MUST override this with a real secret (`wrangler secret put`).
+    "CURSOR_SECRET": "dev-only-cursor-secret",
+    // Cloudflare's official always-pass TEST keypair for local development.
+    // Production MUST use a real site key + `wrangler secret put TURNSTILE_SECRET`.
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "TURNSTILE_SECRET": "1x0000000000000000000000000000000AA",
+  },
+  "d1_databases": [
+    {
+      "binding": "CONTROL",
+      "database_name": "blua-control-dev",
+      "migrations_dir": "../../migrations/control",
+    },
+    {
+      "binding": "DATA_00",
+      "database_name": "blua-data-00-dev",
+      "migrations_dir": "../../migrations/data",
+    },
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "EVENTS_QUEUE",
+        "queue": "blua-events-dev",
+      },
+    ],
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+  },
+}

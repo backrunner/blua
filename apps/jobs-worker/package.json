@@ -1,0 +1,24 @@
+{
+  "name": "@blua/jobs-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev --port 8788",
+    "lint": "eslint src test vitest.config.ts",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "types": "wrangler types worker-configuration.d.ts",
+    "types:check": "wrangler types worker-configuration.d.ts --check"
+  },
+  "dependencies": {
+    "@blua/contracts": "workspace:*",
+    "@blua/security": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chai": "5.2.3",
+    "@vitest/expect": "4.1.10",
+    "@vitest/runner": "4.1.10"
+  }
+}

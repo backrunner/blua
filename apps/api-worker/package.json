@@ -1,0 +1,33 @@
+{
+  "name": "@blua/api-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm openapi:generate && wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev --port 8787",
+    "lint": "eslint src test scripts vitest.config.ts",
+    "openapi:check": "tsx scripts/generate-openapi.ts --check",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "types": "wrangler types worker-configuration.d.ts",
+    "types:check": "wrangler types worker-configuration.d.ts --check"
+  },
+  "dependencies": {
+    "@blua/contracts": "workspace:*",
+    "@blua/db": "workspace:*",
+    "@blua/domain": "workspace:*",
+    "@blua/security": "workspace:*",
+    "@hono/zod-openapi": "1.5.1",
+    "drizzle-orm": "0.45.2",
+    "hono": "4.12.33",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@vitest/expect": "4.1.10",
+    "@vitest/runner": "4.1.10",
+    "@types/chai": "5.2.3",
+    "prettier": "3.9.6"
+  }
+}
