@@ -1,0 +1,13 @@
+.agents
+.git
+.svelte-kit
+.turbo
+.wrangler
+build
+coverage
+dist
+migrations/**/meta
+node_modules
+openapi/openapi.json
+pnpm-lock.yaml
+worker-configuration.d.ts

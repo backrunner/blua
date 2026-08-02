@@ -1,0 +1,24 @@
+packages:
+  - apps/*
+  - packages/*
+  - tooling/*
+
+overrides:
+  '@esbuild-kit/core-utils>esbuild': 0.25.12
+  '@sveltejs/kit>cookie': 0.7.2
+
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+minimumReleaseAgeExclude:
+  - '@cloudflare/vitest-pool-workers@0.20.1'
+  - '@cloudflare/workers-types@5.20260801.1'
+  - '@turbo/darwin-64@2.10.8'
+  - '@turbo/darwin-arm64@2.10.8'
+  - '@turbo/linux-64@2.10.8'
+  - '@turbo/linux-arm64@2.10.8'
+  - '@turbo/windows-64@2.10.8'
+  - '@turbo/windows-arm64@2.10.8'
+  - turbo@2.10.8
+  - wrangler@4.118.0

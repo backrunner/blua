@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1785587092649,
+      "tag": "0000_sleepy_betty_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1785664044545,
+      "tag": "0001_redundant_the_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785672664888,
+      "tag": "0002_regular_eternity",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Drizzle 0.45 publishes declarations for optional non-D1 drivers that cannot
+    // be checked without installing every peer. Keep this exception local to DB.
+    "skipLibCheck": true,
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": ["src/**/*.ts", "drizzle.*.config.ts"]
+}
