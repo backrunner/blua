@@ -7,7 +7,7 @@ The implementation specification lives in [`.agents/README.md`](./.agents/README
 ## Prerequisites
 
 - Node.js 24
-- pnpm 11.11.0
+- pnpm 12.3.4
 
 ## Local development
 
