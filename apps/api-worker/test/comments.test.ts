@@ -11,7 +11,10 @@ import { createExecutionContext, env } from 'cloudflare:test';
 import { exports as workerExports } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 
+import { vi } from 'vitest';
+import { processOutbox, type Mail } from '@blua/services';
 import { createApiApp } from '../src/app.js';
+import { orderCommentsForRestore } from '../src/archives.js';
 
 const api = workerExports.default;
 
@@ -107,19 +110,33 @@ describe('comment vertical slice', () => {
     expect(body.code).toBe('site_not_found');
   });
 
-  it('creates the page on first bootstrap and reuses it afterwards', async () => {
+  it('truncates long problem instance paths so 404 responses stay valid RFC 9457 JSON', async () => {
+    const response = await api.fetch(
+      `https://api.blua.test/v1/sites/pk_missing/${'a'.repeat(560)}`,
+    );
+    const body = problemSchema.parse(await response.json());
+
+    expect(response.status).toBe(404);
+    expect(body.code).toBe('route_not_found');
+    expect(body.instance?.length).toBe(500);
+  });
+
+  it('returns a stable empty page without allocating storage on read', async () => {
     const first = publicBootstrapResponseSchema.parse(await (await bootstrap()).json());
     const second = publicBootstrapResponseSchema.parse(await (await bootstrap()).json());
 
     expect(first.page.key).toBe(PAGE_KEY);
     expect(first.page.title).toBeNull();
     expect(first.threads.roots).toEqual([]);
+    expect(first.site.configVersion).toBeGreaterThan(0);
     expect(first.site).toMatchObject({
       key: siteKey,
-      configVersion: 1,
       features: { guestCommenting: true, voting: true },
     });
     expect(second.page.id).toBe(first.page.id);
+    expect(
+      await dataDb().select().from(dataSchema.pages).where(eq(dataSchema.pages.id, first.page.id)),
+    ).toHaveLength(0);
   });
 
   it('creates, lists, and replies to comments end to end', async () => {
@@ -262,6 +279,11 @@ describe('comment vertical slice', () => {
     expect(okResponse.status).toBe(200);
     const updated = commentResponseSchema.parse(await okResponse.json());
     expect(updated.comment.safeHtml).toBe('<p>Edited <em>body</em></p>');
+    const [storedAfterEdit] = await dataDb()
+      .select()
+      .from(dataSchema.comments)
+      .where(eq(dataSchema.comments.id, created.comment.id));
+    expect(storedAfterEdit?.publishedAt?.toISOString()).toBe(created.comment.createdAt);
 
     const anonymousResponse = await api.fetch(
       `https://api.blua.test/v1/sites/${siteKey}/comments/${created.comment.id}`,
@@ -371,6 +393,24 @@ describe('comment vertical slice', () => {
       expect(response.status).toBe(201);
     }
 
+    const compactUrl = `https://api.blua.test/v1/sites/${siteKey}/bootstrap?pageKey=${encodeURIComponent(PAGE_KEY)}&view=compact`;
+    const full = await bootstrap();
+    const compact = await api.fetch(compactUrl, {
+      headers: { 'If-None-Match': full.headers.get('ETag') ?? '' },
+    });
+    expect(compact.status).toBe(200);
+    expect(compact.headers.get('ETag')).not.toBe(full.headers.get('ETag'));
+    const first = publicBootstrapResponseSchema.parse(await compact.json()).threads;
+    expect(first.roots).toHaveLength(8);
+    const more = commentListResponseSchema.parse(
+      await (
+        await api.fetch(
+          `https://api.blua.test/v1/sites/${siteKey}/comments?pageKey=${encodeURIComponent(PAGE_KEY)}&cursor=${encodeURIComponent(first.nextCursor ?? '')}`,
+        )
+      ).json(),
+    ).threads;
+    expect(more.roots).toHaveLength(17);
+    expect(new Set([...first.roots, ...more.roots].map((root) => root.id)).size).toBe(25);
     const page1 = commentListResponseSchema.parse(
       await (
         await api.fetch(
@@ -426,6 +466,28 @@ describe('comment vertical slice', () => {
     expect(body.replies).toHaveLength(3);
     expect(body.replies[0]?.plainText).toBe('reply 0');
     expect(body.nextCursor).toBeNull();
+
+    for (let index = 0; index < 21; index += 1) {
+      await createComment({
+        body: {
+          page: { key: PAGE_KEY },
+          content: { format: 'markdown', value: `extra root ${index}` },
+          client: { sdkVersion: '0.1.0' },
+        },
+      });
+    }
+    const rootPage = commentListResponseSchema.parse(
+      await (
+        await api.fetch(
+          `https://api.blua.test/v1/sites/${siteKey}/comments?pageKey=${encodeURIComponent(PAGE_KEY)}&sort=newest`,
+        )
+      ).json(),
+    );
+    const wrongSortResponse = await api.fetch(
+      `https://api.blua.test/v1/sites/${siteKey}/comments/${created.comment.id}/replies?cursor=${encodeURIComponent(rootPage.threads.nextCursor ?? '')}`,
+    );
+    expect(wrongSortResponse.status).toBe(400);
+    expect(problemSchema.parse(await wrongSortResponse.json()).code).toBe('cursor_invalid');
   });
 
   it('writes comment.created.v1 outbox events in the create batch', async () => {
@@ -663,5 +725,173 @@ describe('comment vertical slice', () => {
       expect(body.code).toBe('rate_limited');
       expect(limitedResponse.headers.get('Retry-After')).not.toBeNull();
     });
+  });
+});
+
+describe('tenant privacy and delivery', () => {
+  it('replays parallel creation once and keeps the returned capability out of SQL', async () => {
+    const idempotencyKey = crypto.randomUUID();
+    const responses = await Promise.all([
+      createComment({ idempotencyKey }),
+      createComment({ idempotencyKey }),
+    ]);
+    const result = await Promise.all(
+      responses.map(async (response) => {
+        expect(response.status).toBe(201);
+        return createCommentResponseSchema.parse(await response.json());
+      }),
+    );
+    expect(result[0]).toEqual(result[1]);
+    const cached = await env.DATA_00.prepare(
+      'select response_json from idempotency_records where key=?',
+    )
+      .bind(idempotencyKey)
+      .first<{ response_json: string }>();
+    expect(cached?.response_json.startsWith('v1.')).toBe(true);
+    expect(cached?.response_json).not.toContain(result[0]?.guestToken);
+  });
+  it('sends each opted-in reply through the structured Worker mail binding and records its receipt', async () => {
+    const root = createCommentResponseSchema.parse(await (await createComment()).json()).comment;
+    const actor = await env.DATA_00.prepare('select actor_id from comments where id=?')
+      .bind(root.id)
+      .first<{ actor_id: string }>();
+    if (!actor) throw new Error('Missing fixture actor');
+    const user = crypto.randomUUID(),
+      now = Date.now();
+    await env.CONTROL.prepare(
+      'insert into auth_users(id,name,email,email_verified,created_at,updated_at) values(?,?,?,1,?,?)',
+    )
+      .bind(user, 'Reader', user + '@example.test', now, now)
+      .run();
+    await env.DATA_00.prepare('update site_actors set user_id=?,notify=1 where id=?')
+      .bind(user, actor.actor_id)
+      .run();
+    const reply = createCommentResponseSchema.parse(
+      await (
+        await createComment({
+          body: {
+            page: { key: PAGE_KEY },
+            parentId: root.id,
+            content: { format: 'markdown', value: 'A reply' },
+            author: { displayName: 'Responder' },
+            client: { sdkVersion: 'test' },
+          },
+        })
+      ).json(),
+    ).comment;
+    const messages: Mail[] = [];
+    const bindings = {
+      CONTROL: env.CONTROL,
+      DATA_00: env.DATA_00,
+      MAIL_PROVIDER: 'cloudflare',
+      MAIL_FROM: 'sender@example.test',
+      NOTIFICATION_ROUTES: '',
+      EMAIL: {
+        send: (message: Mail) => {
+          messages.push(message);
+          return Promise.resolve({ id: 'fixture' });
+        },
+      },
+    };
+    // Other tests in this Worker may have left older outbox rows.
+    await env.DATA_00.prepare('update outbox_events set available_at=0 where aggregate_id=?')
+      .bind(reply.id)
+      .run();
+    await processOutbox(bindings);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.to).toBe(user + '@example.test');
+    expect(messages[0]?.text).toContain('Responder');
+    await env.DATA_00.prepare(
+      "update outbox_events set status='pending',available_at=0 where aggregate_id=?",
+    )
+      .bind(reply.id)
+      .run();
+    await processOutbox(bindings);
+    expect(messages).toHaveLength(1);
+    // One failing transport leaves successful channels acknowledged.
+    const calls: string[] = [];
+    const outgoing = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      calls.push(url);
+      if (url.endsWith('/users/@me/channels'))
+        return Promise.resolve(Response.json({ id: '56789' }));
+      return Promise.resolve(Response.json(url.endsWith('/push') ? { code: 200 } : { ok: true }));
+    });
+    try {
+      await env.DATA_00.prepare('delete from deliveries where event_id=?').bind(reply.id).run();
+      const requeue = () =>
+        env.DATA_00.prepare(
+          "update outbox_events set status='pending',available_at=0 where aggregate_id=?",
+        )
+          .bind(reply.id)
+          .run();
+      const transports = {
+        ...bindings,
+        MAIL_PROVIDER: 'resend',
+        DISCORD_BOT_TOKEN: 'fixture',
+        TELEGRAM_BOT_TOKEN: 'fixture',
+        BARK_ORIGIN: 'https://bark.example',
+        NOTIFICATION_ROUTES: JSON.stringify({
+          [user]: { discord: '12345', telegram: '12345', bark: 'device' },
+        }),
+      };
+      await requeue();
+      await processOutbox(transports);
+      expect(calls).toHaveLength(4);
+      await requeue();
+      await processOutbox({ ...transports, RESEND_API_KEY: 'fixture' });
+      expect(calls).toHaveLength(5);
+      expect(calls).toContain('https://api.resend.com/emails');
+      await env.DATA_00.prepare("delete from deliveries where event_id=? and channel='email'")
+        .bind(reply.id)
+        .run();
+      await requeue();
+      await processOutbox({ ...transports, MAIL_PROVIDER: 'smtp' }, (m) => {
+        messages.push(m);
+        return Promise.resolve();
+      });
+      expect(messages).toHaveLength(2);
+    } finally {
+      outgoing.mockRestore();
+    }
+  });
+
+  it('topologically orders comment rows across root_id, parent_id, and reply_to_id for restore', () => {
+    const ordered = orderCommentsForRestore([
+      {
+        id: 'c-sibling-first',
+        depth: 1,
+        root_id: 'c-root',
+        parent_id: 'c-root',
+        reply_to_id: 'c-sibling-later',
+      },
+      {
+        id: 'c-cross-depth',
+        depth: 1,
+        root_id: 'c-root',
+        parent_id: 'c-root',
+        reply_to_id: 'c-deep',
+      },
+      { id: 'c-root', depth: 0, root_id: 'c-root', parent_id: null, reply_to_id: null },
+      {
+        id: 'c-deep',
+        depth: 2,
+        root_id: 'c-root',
+        parent_id: 'c-sibling-later',
+        reply_to_id: 'c-sibling-later',
+      },
+      {
+        id: 'c-sibling-later',
+        depth: 1,
+        root_id: 'c-root',
+        parent_id: 'c-root',
+        reply_to_id: 'c-root',
+      },
+    ]);
+    const indexOf = (id: string) => ordered.findIndex((row) => row.id === id);
+    expect(indexOf('c-root')).toBeLessThan(indexOf('c-sibling-later'));
+    expect(indexOf('c-sibling-later')).toBeLessThan(indexOf('c-sibling-first'));
+    expect(indexOf('c-sibling-later')).toBeLessThan(indexOf('c-deep'));
+    expect(indexOf('c-deep')).toBeLessThan(indexOf('c-cross-depth'));
   });
 });

@@ -55,5 +55,5 @@ export function handleHttpRequest(request: Request, env: Env): Response {
     );
   }
 
-  return notFoundResponse(path, requestId);
+  return notFoundResponse(path.slice(0, 500), requestId);
 }

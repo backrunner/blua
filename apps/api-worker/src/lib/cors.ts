@@ -1,8 +1,6 @@
-import { controlSchema, createControlDatabase } from '@blua/db';
-import { eq } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 
-import { isActiveOrigin } from './site.js';
+import { isActiveOrigin, resolveSiteContext } from './site.js';
 
 const SITE_PATH_PATTERN = /^\/v1\/sites\/([^/]+)/;
 const ALLOW_HEADERS = 'Content-Type, Idempotency-Key, Blua-Guest-Token, If-None-Match';
@@ -21,19 +19,14 @@ export function embedCorsMiddleware(): MiddlewareHandler<{
 
     let allowedOrigin: string | null = null;
     if (origin && siteKey) {
-      const controlDb = createControlDatabase(context.env.CONTROL);
-      const [site] = await controlDb
-        .select({ id: controlSchema.sites.id })
-        .from(controlSchema.sites)
-        .where(eq(controlSchema.sites.siteKey, siteKey))
-        .limit(1);
-      if (site && (await isActiveOrigin(controlDb, site.id, origin))) {
+      const site = await resolveSiteContext(context.env, siteKey, context.req.raw);
+      if (site && (await isActiveOrigin(site.controlDb, site.site.id, origin))) {
         allowedOrigin = origin;
       }
     }
 
     if (context.req.method === 'OPTIONS') {
-      const headers = new Headers();
+      const headers = new Headers({ Vary: 'Origin' });
       if (allowedOrigin !== null) {
         headers.set('Access-Control-Allow-Origin', allowedOrigin);
         headers.set('Access-Control-Allow-Headers', ALLOW_HEADERS);
@@ -44,6 +37,7 @@ export function embedCorsMiddleware(): MiddlewareHandler<{
     }
 
     await next();
+    context.res.headers.append('Vary', 'Origin');
 
     if (allowedOrigin !== null) {
       context.res.headers.set('Access-Control-Allow-Origin', allowedOrigin);

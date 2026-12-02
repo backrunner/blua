@@ -6,7 +6,7 @@ import {
   type CommentRow,
   type CursorPosition,
 } from '@blua/domain';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm';
 
 import type { DataDatabase } from './site.js';
 
@@ -15,11 +15,36 @@ const comments = dataSchema.comments;
 export type CommentDbRow = typeof comments.$inferSelect;
 export type ThreadSort = 'newest' | 'oldest';
 
-const PUBLIC_STATUSES = ['published', 'deleted'] as const;
+// Use the same fixed predicate as the public feed indexes so SQLite and
+// PostgreSQL can seek in display order and stop at the page limit.
+const publicStatus = sql`${comments.status} in ('published','deleted')`;
+const publicColumns = {
+  id: comments.id,
+  pageId: comments.pageId,
+  parentId: comments.parentId,
+  rootId: comments.rootId,
+  replyToId: comments.replyToId,
+  depth: comments.depth,
+  authorName: comments.authorName,
+  authorUrl: comments.authorUrl,
+  avatarKey: comments.avatarKey,
+  imageDescription: comments.imageDescription,
+  imageWidth: comments.imageWidth,
+  imageHeight: comments.imageHeight,
+  safeHtml: comments.safeHtml,
+  plainText: comments.plainText,
+  status: comments.status,
+  upVotes: comments.upVotes,
+  downVotes: comments.downVotes,
+  replyCount: comments.replyCount,
+  createdAt: comments.createdAt,
+  updatedAt: comments.updatedAt,
+};
+type PublicReadRow = Pick<CommentDbRow, keyof typeof publicColumns>;
 
 // Public reads only ever surface published rows and tombstones; anything else
 // is filtered before projection so non-public statuses cannot leak.
-export function toPublicCommentRow(row: CommentDbRow): CommentRow | null {
+export function toPublicCommentRow(row: PublicReadRow): CommentRow | null {
   if (row.status !== 'published' && row.status !== 'deleted') {
     return null;
   }
@@ -29,27 +54,18 @@ export function toPublicCommentRow(row: CommentDbRow): CommentRow | null {
 }
 
 function keysetCondition(sort: ThreadSort, cursor: CursorPosition) {
-  const createdAt = new Date(cursor.lastCreatedAt);
-  const rowBefore = or(
-    lt(comments.createdAt, createdAt),
-    and(eq(comments.createdAt, createdAt), lt(comments.id, cursor.lastId)),
-  );
-  const rowAfter = or(
-    gt(comments.createdAt, createdAt),
-    and(eq(comments.createdAt, createdAt), gt(comments.id, cursor.lastId)),
-  );
-  return sort === 'newest' ? rowBefore : rowAfter;
+  const comparison = sort === 'newest' ? sql`<` : sql`>`;
+  return sql`(${comments.createdAt}, ${comments.id}) ${comparison} (${cursor.lastCreatedAt}, ${cursor.lastId})`;
 }
 
 export interface RootsPage {
   readonly roots: CommentPublicView[];
   readonly replies: CommentPublicView[];
   readonly hasMore: boolean;
-  readonly lastRoot: CommentDbRow | null;
+  readonly lastRoot: PublicReadRow | null;
 }
 
-// Two-step batched read: one query for the root page, then one query for all
-// replies of those roots (never per-root queries).
+// Fetch the roots first, then batch bounded index lookups for their reply previews.
 export async function readRootsPage(
   dataDb: DataDatabase,
   siteId: string,
@@ -63,7 +79,7 @@ export async function readRootsPage(
     eq(comments.siteId, siteId),
     eq(comments.pageId, pageId),
     isNull(comments.parentId),
-    inArray(comments.status, PUBLIC_STATUSES),
+    publicStatus,
   ];
   if (cursor) {
     conditions.push(keysetCondition(sort, cursor));
@@ -74,7 +90,7 @@ export async function readRootsPage(
       : [asc(comments.createdAt), asc(comments.id)];
 
   const rows = await dataDb
-    .select()
+    .select(publicColumns)
     .from(comments)
     .where(and(...conditions))
     .orderBy(...orderBy)
@@ -86,33 +102,29 @@ export async function readRootsPage(
 
   const replies: CommentPublicView[] = [];
   if (rootIds.length > 0 && repliesPerRoot > 0) {
-    const replyRows = await dataDb
-      .select()
-      .from(comments)
-      .where(
-        and(
-          eq(comments.siteId, siteId),
-          eq(comments.pageId, pageId),
-          inArray(comments.rootId, rootIds),
-          inArray(comments.status, PUBLIC_STATUSES),
-        ),
-      )
-      .orderBy(asc(comments.createdAt), asc(comments.id));
-
-    const perRoot = new Map<string, number>();
-    for (const row of replyRows) {
-      if (row.rootId === null || rootIds.includes(row.id)) {
-        continue;
-      }
-      const count = perRoot.get(row.rootId) ?? 0;
-      if (count >= repliesPerRoot) {
-        continue;
-      }
+    const previews = rootIds.map((id) =>
+      dataDb
+        .select(publicColumns)
+        .from(comments)
+        .where(
+          and(
+            eq(comments.siteId, siteId),
+            eq(comments.pageId, pageId),
+            eq(comments.rootId, id),
+            ne(comments.id, id),
+            publicStatus,
+          ),
+        )
+        .orderBy(asc(comments.createdAt), asc(comments.id))
+        .limit(repliesPerRoot),
+    );
+    const [first, ...rest] = previews;
+    const batches = first ? await dataDb.batch([first, ...rest]) : [];
+    for (const row of batches.flat()) {
       const publicRow = toPublicCommentRow(row);
       if (publicRow === null) {
         continue;
       }
-      perRoot.set(row.rootId, count + 1);
       replies.push(toCommentPublic(publicRow));
     }
   }
@@ -144,7 +156,7 @@ export function buildThreadPage(
 export interface RepliesPage {
   readonly replies: CommentPublicView[];
   readonly hasMore: boolean;
-  readonly lastReply: CommentDbRow | null;
+  readonly lastReply: PublicReadRow | null;
 }
 
 // Replies of a root comment paginate its whole thread (ascending); replies of
@@ -160,7 +172,7 @@ export async function readRepliesPage(
   const conditions: (SQL | undefined)[] = [
     eq(comments.siteId, siteId),
     eq(comments.pageId, comment.pageId),
-    inArray(comments.status, PUBLIC_STATUSES),
+    publicStatus,
   ];
   if (isRoot) {
     conditions.push(eq(comments.rootId, comment.id), ne(comments.id, comment.id));
@@ -172,7 +184,7 @@ export async function readRepliesPage(
   }
 
   const rows = await dataDb
-    .select()
+    .select(publicColumns)
     .from(comments)
     .where(and(...conditions))
     .orderBy(asc(comments.createdAt), asc(comments.id))

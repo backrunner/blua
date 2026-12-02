@@ -1,0 +1,53 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "blua-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "APP_VERSION": "0.0.0",
+    "ENVIRONMENT": "production",
+    "PUBLIC_ORIGIN": "https://blua.backrunner.blog",
+  },
+  "observability": {
+    "enabled": true,
+  },
+  "d1_databases": [
+    {
+      "binding": "CONTROL",
+      "database_name": "blua-control",
+      "database_id": "a086b0fe-069a-496e-8294-bdd297913f3c",
+      "migrations_dir": "../../migrations/control",
+    },
+    {
+      "binding": "DATA_00",
+      "database_name": "blua-data-00",
+      "database_id": "64bd2f91-831e-4f7c-b074-4fd906cec4d4",
+      "migrations_dir": "../../migrations/data",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "CONTENT",
+      "bucket_name": "blua-content",
+    },
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "EVENTS_QUEUE",
+        "queue": "blua-events",
+      },
+    ],
+  },
+  "build": {
+    "command": "pnpm --filter @blua/embed bundle:worker",
+  },
+  "assets": {
+    "binding": "SDK",
+    "directory": "public",
+    "run_worker_first": false,
+  },
+}

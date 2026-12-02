@@ -8,6 +8,13 @@
       "when": 1785587092363,
       "tag": "0000_lonely_terror",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795888077455,
+      "tag": "0001_cultured_maximus",
+      "breakpoints": true
     }
   ]
 }

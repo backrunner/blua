@@ -71,5 +71,10 @@ export async function handleHttpRequest(request: Request, env: Env): Promise<Res
     return problemResponse(requestId, '/a/*', 'asset_access_disabled', request.method === 'HEAD');
   }
 
-  return problemResponse(requestId, path, 'route_not_found', request.method === 'HEAD');
+  return problemResponse(
+    requestId,
+    path.slice(0, 500),
+    'route_not_found',
+    request.method === 'HEAD',
+  );
 }

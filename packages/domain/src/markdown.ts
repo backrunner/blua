@@ -86,7 +86,7 @@ function renderInline(source: string): string {
 }
 
 function renderBlock(lines: string[]): string {
-  if (lines.every((line) => /^> ?/.test(line))) {
+  if (lines.length > 0 && lines.every((line) => /^> ?/.test(line))) {
     const inner = lines.map((line) => renderInline(line.replace(/^> ?/, ''))).join('<br>\n');
     return `<blockquote><p>${inner}</p></blockquote>`;
   }
@@ -94,14 +94,18 @@ function renderBlock(lines: string[]): string {
 }
 
 export function renderMarkdown(markdown: string): RenderedMarkdown {
-  const normalized = markdown.replace(/\r\n/g, '\n').trim();
+  const normalized = markdown
+    .replace(/\r\n/g, '\n')
+    .replace(/^[ \t]+$/gm, '')
+    .trim();
   if (normalized === '') {
     return { html: '', plainText: '' };
   }
 
   const blocks = normalized
     .split(/\n{2,}/)
-    .map((block) => block.split('\n').filter((line) => line.trim() !== ''));
+    .map((block) => block.split('\n').filter((line) => line.trim() !== ''))
+    .filter((lines) => lines.length > 0);
 
   const html = blocks.map((lines) => renderBlock(lines)).join('\n');
   return { html, plainText: toPlainText(normalized) };

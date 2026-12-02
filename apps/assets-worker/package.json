@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "@types/chai": "5.2.3",
-    "@vitest/expect": "4.1.10",
-    "@vitest/runner": "4.1.10"
+    "@vitest/expect": "4.1.12",
+    "@vitest/runner": "4.1.12"
   }
 }

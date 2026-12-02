@@ -13,6 +13,19 @@ import {
 } from '@blua/security';
 import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 
+import { ZodError } from 'zod';
+import { HTTPException } from 'hono/http-exception';
+import { readLimitedBody } from './lib/request-body.js';
+import { registerManagementContracts } from './management-contracts.js';
+import { registerAdmin } from './admin.js';
+import { registerAccounts } from './accounts.js';
+import { registerCommentImages } from './lib/comment-image.js';
+import { registerReplyInbox } from './replies.js';
+import { authService } from './auth.js';
+import { guardedSignIn } from './lib/login-guard.js';
+import { siteverifyTurnstile } from './lib/turnstile.js';
+import { guardCommentWrite } from './lib/abuse.js';
+import type { GuestIdentity } from './lib/guest.js';
 import { registerPublicReadRoutes } from './bootstrap.js';
 import { registerCommentMutationRoutes, type CommentMutationDeps } from './comments.js';
 import { createLivenessResponse, createStorageHealthResponse } from './health.js';
@@ -21,6 +34,7 @@ import { validationFailedJson } from './lib/problem.js';
 
 interface AppVariables {
   requestId: string;
+  guestIdentity?: GuestIdentity;
 }
 
 export interface AppEnvironment {
@@ -125,7 +139,53 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
     applyApiSecurityHeaders(context.res.headers);
   });
 
+  app.use('*', async (c, next) => {
+    if (
+      c.env.MAINTENANCE_MODE === '1' &&
+      !(
+        c.req.path.startsWith('/v1/admin/backups') ||
+        c.req.path === '/v1/admin/restore' ||
+        ['/api/auth/sign-in/email', '/api/auth/sign-out', '/api/auth/get-session'].includes(
+          c.req.path,
+        ) ||
+        c.req.path === '/v1/me' ||
+        c.req.path.startsWith('/health/') ||
+        (c.req.method === 'GET' && c.req.path.startsWith('/v1/admin/'))
+      )
+    )
+      return c.json({ code: 'maintenance' }, 503);
+    return next();
+  });
   app.use('/v1/sites/*', embedCorsMiddleware());
+  app.use('*', async (c, next) => {
+    const request = c.req.raw;
+    // Binary readers apply their own larger limits after verifying ownership.
+    if (request.body && c.req.path !== '/v1/admin/restore' && !c.req.path.endsWith('/avatar')) {
+      const create = c.req.method === 'POST' && /^\/v1\/sites\/[^/]+\/comments$/.test(c.req.path);
+      const limit = 64 * 1024 + (create ? 4 * Math.ceil((256 * 1024) / 3) : 0);
+      c.req.raw = new Request(request, { body: await readLimitedBody(request, limit) });
+    }
+    await next();
+  });
+  const loginRoutes = new Set([
+    'POST /api/auth/sign-in/email',
+    'POST /api/auth/sign-in/social',
+    'POST /api/auth/sign-out',
+    'GET /api/auth/callback/github',
+    'GET /api/auth/error',
+    'GET /api/auth/get-session',
+    'POST /api/auth/change-password',
+  ]);
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+    // Blua owns profile changes, provisioning and erasure, including their
+    // storage, moderation and retention checks.
+    if (!loginRoutes.has(c.req.method + ' ' + c.req.path)) return c.notFound();
+    const auth = authService(c.env);
+    if (!auth) return c.json({ code: 'auth_unconfigured' }, 503);
+    if (c.req.method === 'POST' && c.req.path === '/api/auth/sign-in/email')
+      return guardedSignIn(c, auth.handler, options.turnstileVerifier ?? siteverifyTurnstile);
+    return auth.handler(c.req.raw);
+  });
 
   app.openapi(livenessRoute, (context) => {
     const response: HealthResponse = createLivenessResponse(healthContext(context));
@@ -138,12 +198,19 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
     return context.json(response, 503);
   });
 
+  app.use('/v1/sites/:siteKey/comments', guardCommentWrite);
+  app.use('/v1/sites/:siteKey/comments/*', guardCommentWrite);
+  registerAccounts(app);
+  registerReplyInbox(app);
+  registerAdmin(app);
+  registerCommentImages(app);
   registerPublicReadRoutes(app);
   registerCommentMutationRoutes(
     app,
     options.turnstileVerifier ? { turnstileVerifier: options.turnstileVerifier } : undefined,
   );
 
+  registerManagementContracts(app);
   app.doc('/openapi.json', {
     openapi: '3.1.0',
     info: {
@@ -154,7 +221,7 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
   });
 
   app.notFound((context) => {
-    const path = new URL(context.req.url).pathname;
+    const path = new URL(context.req.url).pathname.slice(0, 500);
     const problem = createProblem(context.get('requestId'), path, 404);
     problemSchema.parse(problem);
     return problemResponse(problem);
@@ -162,6 +229,9 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
 
   app.onError((error, context) => {
     const requestId = context.get('requestId');
+    if (error instanceof HTTPException) return error.getResponse();
+    if (error instanceof ZodError || error instanceof SyntaxError)
+      return context.json({ code: 'invalid_request' }, 400);
     logSafeError({
       event: 'request_failed',
       requestId,
@@ -170,7 +240,7 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
       route: context.req.routePath,
     });
 
-    const path = new URL(context.req.url).pathname;
+    const path = new URL(context.req.url).pathname.slice(0, 500);
     const problem = createProblem(requestId, path, 500);
     return problemResponse(problem);
   });

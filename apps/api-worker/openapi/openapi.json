@@ -6,6 +6,15 @@
     "description": "Cloudflare-native comment service API"
   },
   "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "better-auth.session_token",
+        "description": "First-party Better Auth session. HTTPS uses the secure cookie prefix."
+      },
+      "embed": { "type": "apiKey", "in": "header", "name": "Blua-Guest-Token" }
+    },
     "schemas": {
       "HealthResponse": {
         "type": "object",
@@ -55,11 +64,13 @@
             "type": "object",
             "properties": {
               "guestCommenting": { "type": "boolean" },
-              "voting": { "type": "boolean" }
+              "voting": { "type": "boolean" },
+              "commentImages": { "type": "boolean" }
             },
             "required": ["guestCommenting", "voting"],
             "additionalProperties": false
           },
+          "privacyUrl": { "type": "string", "format": "uri" },
           "challenge": { "$ref": "#/components/schemas/SiteChallenge" }
         },
         "required": ["key", "name", "locale", "configVersion", "features"],
@@ -134,12 +145,16 @@
             "type": "object",
             "properties": {
               "name": { "type": "string", "maxLength": 80 },
+              "avatarKey": { "type": "string", "format": "uuid" },
               "websiteUrl": { "type": "string", "format": "uri" },
               "badge": { "type": "string", "minLength": 1, "maxLength": 40 }
             },
             "required": ["name"],
             "additionalProperties": false
           },
+          "imageDescription": { "type": "string", "maxLength": 160 },
+          "imageWidth": { "type": "integer", "minimum": 1, "maximum": 512 },
+          "imageHeight": { "type": "integer", "minimum": 1, "maximum": 512 },
           "safeHtml": { "type": "string" },
           "plainText": { "type": "string" },
           "status": { "type": "string", "enum": ["published", "pending", "deleted"] },
@@ -257,6 +272,15 @@
               "value": { "type": "string", "minLength": 1, "maxLength": 10000 }
             },
             "required": ["format", "value"],
+            "additionalProperties": false
+          },
+          "image": {
+            "type": "object",
+            "properties": {
+              "png": { "type": "string", "minLength": 1, "maxLength": 349528 },
+              "description": { "type": "string", "minLength": 1, "maxLength": 160 }
+            },
+            "required": ["png", "description"],
             "additionalProperties": false
           },
           "author": {
@@ -381,6 +405,12 @@
             "schema": { "type": "string", "maxLength": 300 },
             "required": false,
             "name": "pageTitle",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["full", "compact"], "default": "full" },
+            "required": false,
+            "name": "view",
             "in": "query"
           },
           {
@@ -623,6 +653,12 @@
             "content": {
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
             }
+          },
+          "429": {
+            "description": "RFC 9457 problem response",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
           }
         }
       },
@@ -753,6 +789,838 @@
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
             }
           }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments/{id}/image": {
+      "get": {
+        "summary": "Read the PNG of a publicly visible comment",
+        "tags": ["Accounts"],
+        "security": [],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" },
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the PNG of a publicly visible comment",
+            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+          }
+        }
+      }
+    },
+    "/v1/admin/comments/{id}/image": {
+      "get": {
+        "summary": "Review a quarantined comment image",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review a quarantined comment image",
+            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/me/avatar": {
+      "delete": {
+        "summary": "Remove the default account avatar",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "204": { "description": "Remove the default account avatar" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      },
+      "put": {
+        "summary": "Set a default private PNG avatar for new sites",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+        },
+        "responses": {
+          "200": { "description": "Set a default private PNG avatar for new sites" },
+          "400": { "description": "Invalid PNG structure, dimensions or raster" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" },
+          "415": { "description": "Use image/png for the avatar body" }
+        }
+      },
+      "get": {
+        "summary": "Read the account default avatar",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": {
+            "description": "Read the account default avatar",
+            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/avatar": {
+      "delete": {
+        "summary": "Remove the site avatar and its comment snapshots",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "responses": {
+          "204": { "description": "Remove the site avatar and its comment snapshots" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      },
+      "put": {
+        "summary": "Upload a static PNG up to 512 × 512 pixels and 256 KiB",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+        },
+        "responses": {
+          "200": { "description": "Upload a static PNG up to 512 × 512 pixels and 256 KiB" },
+          "400": { "description": "Invalid PNG structure, dimensions or raster" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" },
+          "415": { "description": "Use image/png for the avatar body" }
+        }
+      }
+    },
+    "/v1/me/profile": {
+      "patch": {
+        "summary": "Set the default display name for new sites",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 } },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Set the default display name for new sites" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "summary": "Get account availability, the signed-in user and connected sites",
+        "tags": ["Accounts"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Get account availability, the signed-in user and connected sites"
+          }
+        }
+      }
+    },
+    "/v1/me/export": {
+      "get": {
+        "summary": "Download the signed-in account and its site data",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": { "description": "Download the signed-in account and its site data" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/me/erasure": {
+      "post": {
+        "summary": "Request erasure across this installation",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "202": { "description": "Request erasure across this installation" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/me/connect": {
+      "post": {
+        "summary": "Authorize one site origin and issue an embed capability",
+        "tags": ["Accounts"],
+        "security": [{ "session": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "siteKey": { "type": "string" },
+                  "origin": { "type": "string", "format": "uri" }
+                },
+                "required": ["siteKey", "origin"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Authorize one site origin and issue an embed capability" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account": {
+      "get": {
+        "summary": "Read a site profile",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "responses": {
+          "200": { "description": "Read a site profile" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      },
+      "patch": {
+        "summary": "Change a nickname and reply notification preference",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+                  "notify": { "type": "boolean" }
+                },
+                "required": ["name", "notify"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Change a nickname and reply notification preference" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/replies": {
+      "get": {
+        "summary": "Read the current actor’s visible replies",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" },
+          { "schema": { "type": "string" }, "required": false, "name": "cursor", "in": "query" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the current actor’s visible replies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "name": { "type": "string" },
+                          "excerpt": { "type": "string" },
+                          "page": { "type": "string" },
+                          "url": { "type": "string", "nullable": true, "format": "uri" },
+                          "publishedAt": { "type": "string", "format": "date-time" },
+                          "read": { "type": "boolean" }
+                        },
+                        "required": ["id", "name", "excerpt", "page", "url", "publishedAt", "read"],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 20
+                    },
+                    "nextCursor": { "type": "string", "nullable": true }
+                  },
+                  "required": ["items", "nextCursor"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": { "description": "An active first-party session or site credential is required" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/replies/{id}/read": {
+      "put": {
+        "summary": "Mark one received reply as read",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" },
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "204": { "description": "Mark one received reply as read" },
+          "401": { "description": "An active first-party session or site credential is required" },
+          "403": { "description": "Authorization or origin check failed" },
+          "404": { "description": "The reply is absent from this inbox" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/comment-state": {
+      "post": {
+        "summary": "Read personal authorship and votes for displayed comments",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+                    "minItems": 1,
+                    "maxItems": 80
+                  }
+                },
+                "required": ["ids"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read personal authorship and votes for displayed comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "own": { "type": "boolean" },
+                          "vote": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": ["up", "down", null]
+                          }
+                        },
+                        "required": ["id", "own", "vote"],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 80
+                    }
+                  },
+                  "required": ["items"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": { "description": "An active first-party session or site credential is required" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/export": {
+      "get": {
+        "summary": "Export the site profile, avatar, comments and votes",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "responses": {
+          "200": { "description": "Export the site profile, avatar, comments and votes" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/erasure": {
+      "post": {
+        "summary": "Request site-scoped erasure",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "responses": {
+          "202": { "description": "Request site-scoped erasure" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/account/session": {
+      "delete": {
+        "summary": "Revoke the current embed capability",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" }
+        ],
+        "responses": {
+          "204": { "description": "Revoke the current embed capability" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/sites/{siteKey}/comments/{id}/source": {
+      "get": {
+        "summary": "Read original Markdown and its edit version as the author",
+        "tags": ["Accounts"],
+        "security": [{ "embed": [] }, { "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "siteKey", "in": "path" },
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "200": { "description": "Read original Markdown and its edit version as the author" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/avatars/{key}": {
+      "get": {
+        "summary": "Read a current public avatar",
+        "tags": ["Accounts"],
+        "security": [],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "key", "in": "path" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read a current public avatar",
+            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+          }
+        }
+      }
+    },
+    "/v1/admin/sites": {
+      "get": {
+        "summary": "List sites, active origins and configured policies",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": { "description": "List sites, active origins and configured policies" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      },
+      "post": {
+        "summary": "Create a site",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": { "type": "string" },
+                  "name": { "type": "string" },
+                  "origins": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uri" },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": ["key", "name", "origins"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Create a site" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/sites/{key}/policy": {
+      "put": {
+        "summary": "Replace a site moderation and abuse policy",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "key", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "privacyUrl": { "type": "string", "maxLength": 2000, "format": "uri" },
+                  "moderation": {
+                    "type": "string",
+                    "enum": ["rules", "manual", "webhook", "llm", "jev"],
+                    "default": "rules"
+                  },
+                  "reviewProbability": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0.5
+                  },
+                  "spamProbability": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0.95
+                  },
+                  "blockedTerms": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+                    "maxItems": 100,
+                    "default": []
+                  },
+                  "postsPerMinute": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 10
+                  },
+                  "ipPostsPerMinute": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 30
+                  },
+                  "imagesPerSite": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "default": 1024
+                  },
+                  "votesPerMinute": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 30
+                  },
+                  "cooldownMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1440,
+                    "default": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Replace a site moderation and abuse policy" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/sites/{key}/origins": {
+      "put": {
+        "summary": "Replace the set of allowed embedding origins",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "key", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "origins": {
+                    "type": "array",
+                    "items": { "type": "string", "format": "uri" },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": ["origins"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Replace the set of allowed embedding origins" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/comments": {
+      "get": {
+        "summary": "Search comments by site, text, author, page and status",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "site", "in": "query" },
+          { "schema": { "type": "string" }, "required": false, "name": "q", "in": "query" },
+          { "schema": { "type": "string" }, "required": false, "name": "status", "in": "query" },
+          { "schema": { "type": "string" }, "required": false, "name": "before", "in": "query" }
+        ],
+        "responses": {
+          "200": { "description": "Search comments by site, text, author, page and status" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/comments/{id}": {
+      "patch": {
+        "summary": "Moderate a comment using its observed version",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["published", "pending", "spam", "rejected"]
+                  },
+                  "version": { "type": "integer", "minimum": 0, "exclusiveMinimum": true }
+                },
+                "required": ["status", "version"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Moderate a comment using its observed version" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/actors/{id}/status": {
+      "put": {
+        "summary": "Block or unblock a site identity",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "status": { "type": "string", "enum": ["active", "blocked"] } },
+                "required": ["status"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Block or unblock a site identity" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/accounts": {
+      "get": {
+        "summary": "Find a provisioned account by exact email",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "email", "in": "query" }
+        ],
+        "responses": {
+          "200": { "description": "Find a provisioned account by exact email" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/accounts/{id}/ban": {
+      "put": {
+        "summary": "Change the account-wide posting restriction",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "blocked": { "type": "boolean" } },
+                "required": ["blocked"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Change the account-wide posting restriction" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
+        }
+      }
+    },
+    "/v1/admin/blocks": {
+      "get": {
+        "summary": "List active network cooldowns",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": { "description": "List active network cooldowns" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/blocks/{scope}": {
+      "delete": {
+        "summary": "Release a network cooldown",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "scope", "in": "path" }
+        ],
+        "responses": {
+          "204": { "description": "Release a network cooldown" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/erasure": {
+      "get": {
+        "summary": "List open erasure requests",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "200": { "description": "List open erasure requests" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/erasure/{id}/complete": {
+      "post": {
+        "summary": "Complete or resume a verified erasure request",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "200": { "description": "Complete or resume a verified erasure request" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/backups": {
+      "get": {
+        "summary": "List encrypted archives",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": false, "name": "cursor", "in": "query" }
+        ],
+        "responses": {
+          "200": { "description": "List encrypted archives" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      },
+      "post": {
+        "summary": "Create an encrypted installation archive in maintenance mode",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "responses": {
+          "201": { "description": "Create an encrypted installation archive in maintenance mode" },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/backups/{id}": {
+      "get": {
+        "summary": "Download an encrypted installation archive",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "parameters": [
+          { "schema": { "type": "string" }, "required": true, "name": "id", "in": "path" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Download an encrypted installation archive",
+            "content": {
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "403": { "description": "Authorization or origin check failed" }
+        }
+      }
+    },
+    "/v1/admin/restore": {
+      "post": {
+        "summary": "Import an archive into an isolated maintenance installation",
+        "tags": ["Administration"],
+        "security": [{ "session": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+          }
+        },
+        "responses": {
+          "200": { "description": "Import an archive into an isolated maintenance installation" },
+          "403": { "description": "Authorization or origin check failed" },
+          "413": { "description": "Request exceeds the byte limit" }
         }
       }
     }

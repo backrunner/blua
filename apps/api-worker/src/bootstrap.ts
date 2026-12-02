@@ -6,7 +6,7 @@ import {
 import { dataSchema } from '@blua/db';
 import { decodeCursor, encodeCursor } from '@blua/domain';
 import { createRoute, type OpenAPIHono } from '@hono/zod-openapi';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { AppEnvironment } from './app.js';
@@ -24,7 +24,6 @@ import {
 const ROOTS_PAGE_SIZE = 20;
 const REPLIES_PER_ROOT = 3;
 const REPLIES_PAGE_SIZE = 20;
-const SITE_CONFIG_VERSION = 1;
 
 const siteParamsSchema = z.object({
   siteKey: z.string().min(1).max(100),
@@ -46,6 +45,7 @@ const bootstrapRoute = createRoute({
     query: z.object({
       pageKey: z.string().min(1).max(500),
       pageTitle: z.string().max(300).optional(),
+      view: z.enum(['full', 'compact']).default('full'),
       sort: sortSchema,
     }),
   },
@@ -112,9 +112,9 @@ async function cursorForLastRow(
 export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void {
   app.openapi(bootstrapRoute, async (context) => {
     const { siteKey } = context.req.valid('param');
-    const { pageKey, pageTitle, sort } = context.req.valid('query');
+    const { pageKey, pageTitle, sort, view } = context.req.valid('query');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(
         createApiProblem(context, {
@@ -127,12 +127,28 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
       );
     }
 
-    const page = await resolveOrCreatePage(resolved.dataDb, resolved.site.id, pageKey, {
-      title: pageTitle,
-    });
+    const page = await resolveOrCreatePage(
+      resolved.dataDb,
+      resolved.site.id,
+      pageKey,
+      {
+        title: pageTitle,
+      },
+      false,
+    );
+    if (page.status === 'hidden')
+      return context.json(
+        createApiProblem(context, {
+          status: 404,
+          code: 'page_hidden',
+          title: 'Page unavailable',
+          detail: 'Page unavailable',
+        }),
+        404,
+      );
 
     const etag = `W/"${await sha256Hex(
-      `${siteKey}|${pageKey}|${sort}|${page.contentVersion}|${SITE_CONFIG_VERSION}`,
+      `${siteKey}|${pageKey}|${sort}|${view}|${page.contentVersion}|${resolved.site.updatedAt.getTime()}|${context.env.TURNSTILE_SITE_KEY}`,
     )}"`;
     context.header('ETag', etag);
     context.header('Cache-Control', 'public, max-age=0, must-revalidate');
@@ -147,8 +163,8 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
       page.id,
       sort,
       null,
-      ROOTS_PAGE_SIZE,
-      REPLIES_PER_ROOT,
+      view === 'compact' ? 8 : ROOTS_PAGE_SIZE,
+      view === 'compact' ? 1 : REPLIES_PER_ROOT,
     );
     const nextCursor =
       rootsPage.hasMore && rootsPage.lastRoot
@@ -156,7 +172,12 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
         : null;
 
     const body = {
-      site: toSitePublic(resolved.site, context.env.TURNSTILE_SITE_KEY || undefined),
+      site: toSitePublic(
+        resolved.site,
+        context.env.TURNSTILE_SITE_KEY || undefined,
+        resolved.policy.privacyUrl,
+        resolved.policy.imagesPerSite > 0,
+      ),
       page: toPagePublic(page),
       threads: buildThreadPage(rootsPage, nextCursor, page.rootCount),
       serverTime: new Date().toISOString(),
@@ -168,7 +189,7 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
     const { siteKey } = context.req.valid('param');
     const { pageKey, sort, cursor } = context.req.valid('query');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(
         createApiProblem(context, {
@@ -197,7 +218,17 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
       }
     }
 
-    const page = await resolveOrCreatePage(resolved.dataDb, resolved.site.id, pageKey);
+    const page = await resolveOrCreatePage(resolved.dataDb, resolved.site.id, pageKey, {}, false);
+    if (page.status === 'hidden')
+      return context.json(
+        createApiProblem(context, {
+          status: 404,
+          code: 'page_hidden',
+          title: 'Page unavailable',
+          detail: 'Page unavailable',
+        }),
+        404,
+      );
     const rootsPage = await readRootsPage(
       resolved.dataDb,
       resolved.site.id,
@@ -223,7 +254,7 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
     const { siteKey, commentId } = context.req.valid('param');
     const { cursor } = context.req.valid('query');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(
         createApiProblem(context, {
@@ -239,7 +270,7 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
     let position = null;
     if (cursor !== undefined) {
       position = await decodeCursor(cursor, context.env.CURSOR_SECRET);
-      if (position === null) {
+      if (position?.sort !== 'oldest') {
         return context.json(
           createApiProblem(context, {
             status: 400,
@@ -259,10 +290,12 @@ export function registerPublicReadRoutes(app: OpenAPIHono<AppEnvironment>): void
         and(
           eq(dataSchema.comments.siteId, resolved.site.id),
           eq(dataSchema.comments.id, commentId),
+          sql`exists (select 1 from pages where pages.id = ${dataSchema.comments.pageId} and ${ne(dataSchema.pages.status, 'hidden')})`,
+          sql`exists (select 1 from comments root where root.id = coalesce(${dataSchema.comments.rootId}, ${dataSchema.comments.id}) and root.status in ('published','deleted'))`,
         ),
       )
       .limit(1);
-    if (!comment) {
+    if (!comment || !['published', 'deleted'].includes(comment.status)) {
       return context.json(
         createApiProblem(context, {
           status: 404,

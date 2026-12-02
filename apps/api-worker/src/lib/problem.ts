@@ -27,7 +27,7 @@ export function createApiProblem(context: ProblemContext, init: ProblemInit): Pr
     status: init.status,
     code: init.code,
     detail: init.detail,
-    instance: new URL(context.req.url).pathname,
+    instance: new URL(context.req.url).pathname.slice(0, 500),
     requestId: context.get('requestId'),
     fields: [...(init.fields ?? [])],
     ...(init.retryAfter !== undefined ? { retryAfter: init.retryAfter } : {}),

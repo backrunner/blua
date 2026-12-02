@@ -9,6 +9,7 @@
   "vars": {
     "APP_VERSION": "0.0.0",
     "ENVIRONMENT": "development",
+    "PUBLIC_ORIGIN": "http://127.0.0.1:5173",
     // Dev-only placeholder so local/test runs have a cursor signing key.
     // Production MUST override this with a real secret (`wrangler secret put`).
     "CURSOR_SECRET": "dev-only-cursor-secret",
@@ -29,6 +30,11 @@
       "migrations_dir": "../../migrations/data",
     },
   ],
+  "r2_buckets": [{ "binding": "CONTENT", "bucket_name": "blua-content-dev" }],
+  "build": {
+    "command": "pnpm --filter @blua/embed bundle:worker",
+  },
+  "assets": { "binding": "SDK", "directory": "public", "run_worker_first": false },
   "queues": {
     "producers": [
       {

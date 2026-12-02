@@ -1,15 +1,20 @@
 import type { PagePublic, SitePublic } from '@blua/contracts';
 import type { SiteRow, PageRow } from './site.js';
 
-// Phase B exposes a single fixed public config version and feature set until
-// site configuration lands in a later phase.
-export function toSitePublic(site: SiteRow, challengeSiteKey?: string): SitePublic {
+// The public projection contains only site settings that an embed may disclose.
+export function toSitePublic(
+  site: SiteRow,
+  challengeSiteKey?: string,
+  privacyUrl?: string,
+  commentImages = false,
+): SitePublic {
   return {
     key: site.siteKey,
     name: site.name,
     locale: 'en',
-    configVersion: 1,
-    features: { guestCommenting: true, voting: true },
+    configVersion: site.updatedAt.getTime(),
+    ...(privacyUrl ? { privacyUrl } : {}),
+    features: { guestCommenting: true, voting: true, commentImages },
     ...(challengeSiteKey
       ? {
           challenge: {

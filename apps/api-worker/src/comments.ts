@@ -7,6 +7,12 @@ import {
   type CommentPublic,
   type CreateCommentResponse,
 } from '@blua/contracts';
+import { moderate } from '@blua/services';
+import { sanitizePng } from './lib/avatar.js';
+import { writeCommentObject } from './lib/content.js';
+import { bearerActor } from './lib/site-session.js';
+import { networkScope } from './lib/abuse.js';
+import { recountPage } from './lib/counts.js';
 import { dataSchema } from '@blua/db';
 import {
   MARKDOWN_RENDERER_VERSION,
@@ -17,19 +23,20 @@ import {
   type CommentRow,
 } from '@blua/domain';
 import { createRoute, type OpenAPIHono } from '@hono/zod-openapi';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import { z } from 'zod';
 
+import type { Context } from 'hono';
 import type { AppEnvironment } from './app.js';
 import {
   GUEST_TOKEN_HEADER,
   buildNewGuestIdentity,
-  resolveGuestIdentity,
   type GuestIdentity,
   type NewGuestIdentity,
 } from './lib/guest.js';
 import { canonicalJson, sha256Hex } from './lib/hash.js';
+import { openReplay, sealReplay } from './lib/replay.js';
 import { uuidv7 } from './lib/ids.js';
 import { buildOutboxEventRow } from './lib/outbox.js';
 import { createApiProblem, problemResponses } from './lib/problem.js';
@@ -96,7 +103,7 @@ const updateCommentRoute = createRoute({
       description: 'The updated comment',
       content: { 'application/json': { schema: commentResponseSchema } },
     },
-    ...problemResponses(400, 403, 404, 409),
+    ...problemResponses(400, 403, 404, 409, 429),
   },
 });
 
@@ -224,11 +231,22 @@ async function disallowedOriginProblem(
 async function findComment(
   resolved: SiteContext,
   commentId: string,
+  publicInteraction = false,
 ): Promise<CommentDbRow | undefined> {
   const [comment] = await resolved.dataDb
     .select()
     .from(comments)
-    .where(and(eq(comments.siteId, resolved.site.id), eq(comments.id, commentId)))
+    .where(
+      and(
+        eq(comments.siteId, resolved.site.id),
+        eq(comments.id, commentId),
+        publicInteraction
+          ? sql`exists (select 1 from pages p where p.id=${comments.pageId} and p.site_id=${comments.siteId} and p.status='active')
+        and exists (select 1 from comments root where root.id=coalesce(${comments.rootId},${comments.id})
+          and root.site_id=${comments.siteId} and root.page_id=${comments.pageId} and root.status in ('published','deleted'))`
+          : undefined,
+      ),
+    )
     .limit(1);
   return comment;
 }
@@ -236,16 +254,18 @@ async function findComment(
 type GuestAuth = { readonly identity: GuestIdentity } | { readonly problem: Problem };
 
 // Author-scoped mutations require a valid guest session.
-async function requireGuest(context: MutationContext, resolved: SiteContext): Promise<GuestAuth> {
+function requireGuest(context: Context<AppEnvironment>): GuestAuth {
+  const identity = context.get('guestIdentity');
+  return identity ? { identity } : { problem: guestSessionInvalidProblem(context) };
+}
+
+// Moderation can wait on an upstream provider. Refresh a registered writer's
+// first-party session before publishing its result.
+async function stillAuthorized(context: Context<AppEnvironment>, site: SiteContext) {
   const token = context.req.header(GUEST_TOKEN_HEADER);
-  if (!token) {
-    return { problem: guestSessionInvalidProblem(context) };
-  }
-  const identity = await resolveGuestIdentity(resolved.dataDb, resolved.site.id, token);
-  if (!identity) {
-    return { problem: guestSessionInvalidProblem(context) };
-  }
-  return { identity };
+  return (
+    token && (await bearerActor(context.env, site, context.req.raw, token))?.status === 'active'
+  );
 }
 
 function projectComment(row: CommentDbRow, viewerVote?: 'up' | 'down' | null): CommentPublic {
@@ -270,7 +290,7 @@ export function registerCommentMutationRoutes(
     const { siteKey } = context.req.valid('param');
     const body = context.req.valid('json');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(siteNotFoundProblem(context), 404);
     }
@@ -305,11 +325,17 @@ export function registerCommentMutationRoutes(
       );
     }
 
-    const page = await resolveOrCreatePage(resolved.dataDb, resolved.site.id, body.page.key, {
-      title: body.page.title,
-      canonicalUrl: body.page.canonicalUrl,
-    });
-    if (page.status === 'locked') {
+    let page = await resolveOrCreatePage(
+      resolved.dataDb,
+      resolved.site.id,
+      body.page.key,
+      {
+        title: body.page.title,
+        canonicalUrl: body.page.canonicalUrl,
+      },
+      false,
+    );
+    if (page.status !== 'active') {
       return context.json(
         createApiProblem(context, {
           status: 403,
@@ -353,43 +379,51 @@ export function registerCommentMutationRoutes(
       return context.json(responseBody, 201);
     }
 
-    const requestHash = await sha256Hex(canonicalJson(body));
+    const requestHash = await sha256Hex(
+      canonicalJson({
+        body,
+        origin: context.req.header('Origin') ?? '',
+        token: context.req.header(GUEST_TOKEN_HEADER) ?? '',
+      }),
+    );
     const idempotencyRecords = dataSchema.idempotencyRecords;
-    const [record] = await resolved.dataDb
-      .select()
-      .from(idempotencyRecords)
-      .where(
-        and(
-          eq(idempotencyRecords.siteId, resolved.site.id),
-          eq(idempotencyRecords.scope, COMMENT_IDEMPOTENCY_SCOPE),
-          eq(idempotencyRecords.key, idempotencyKey),
-        ),
-      )
-      .limit(1);
+    const scope = JSON.stringify([resolved.site.id, idempotencyKey, requestHash]);
+    const lookup = () =>
+      resolved.dataDb
+        .select()
+        .from(idempotencyRecords)
+        .where(
+          and(
+            eq(idempotencyRecords.siteId, resolved.site.id),
+            eq(idempotencyRecords.scope, COMMENT_IDEMPOTENCY_SCOPE),
+            eq(idempotencyRecords.key, idempotencyKey),
+          ),
+        )
+        .limit(1);
+    type RecordRow = typeof idempotencyRecords.$inferSelect;
+    const replay = async (row: RecordRow | undefined) => {
+      if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+      if (row.requestHash !== requestHash)
+        return context.json(
+          createApiProblem(context, {
+            status: 409,
+            code: 'idempotency_conflict',
+            title: 'Idempotency conflict',
+            detail: 'The Idempotency-Key was already used with a different request body.',
+          }),
+          409,
+        );
+      if (!row.responseJson) return null;
+      const response = await openReplay(row.responseJson, context.env.CURSOR_SECRET, scope);
+      context.header('Cache-Control', 'private, no-store');
+      context.header('Idempotency-Replayed', 'true');
+      return context.json(response, 201);
+    };
+    const [record] = await lookup();
+    const previous = await replay(record);
+    if (previous) return previous;
     const nowMs = Date.now();
-    let deleteExpiredRecord = false;
-    if (record) {
-      if (record.expiresAt.getTime() > nowMs) {
-        if (record.requestHash !== requestHash) {
-          return context.json(
-            createApiProblem(context, {
-              status: 409,
-              code: 'idempotency_conflict',
-              title: 'Idempotency conflict',
-              detail: 'The Idempotency-Key was already used with a different request body.',
-            }),
-            409,
-          );
-        }
-        if (record.responseJson !== null) {
-          context.header('Cache-Control', 'private, no-store');
-          context.header('Idempotency-Replayed', 'true');
-          return context.json(JSON.parse(record.responseJson) as CreateCommentResponse, 201);
-        }
-      } else {
-        deleteExpiredRecord = true;
-      }
-    }
+    const deleteExpiredRecord = record && record.expiresAt.getTime() <= nowMs;
 
     // Turnstile challenge: required for guest creates whenever a secret is
     // configured. Runs after idempotency so replays of an already-verified
@@ -435,18 +469,25 @@ export function registerCommentMutationRoutes(
 
     let parent: CommentDbRow | undefined;
     if (body.parentId) {
-      parent = await findComment(resolved, body.parentId);
-      if (parent?.pageId !== page.id) {
+      parent = await findComment(resolved, body.parentId, true);
+      if (parent?.pageId !== page.id || parent.status !== 'published') {
         return context.json(commentNotFoundProblem(context), 404);
       }
     }
 
-    // Guest identity: a valid token reuses its actor; an absent or invalid
-    // token on comment create falls back to minting a fresh guest session.
-    const guestToken = context.req.header(GUEST_TOKEN_HEADER);
-    let identity: GuestIdentity | null = guestToken
-      ? await resolveGuestIdentity(resolved.dataDb, resolved.site.id, guestToken)
-      : null;
+    if (body.replyToId && body.replyToId !== body.parentId) {
+      const target = await findComment(resolved, body.replyToId, true);
+      if (
+        !parent ||
+        target?.status !== 'published' ||
+        target.pageId !== page.id ||
+        (target.rootId ?? target.id) !== (parent.rootId ?? parent.id)
+      )
+        return context.json(commentNotFoundProblem(context), 404);
+    }
+
+    // The middleware has already bound any presented credential to this site.
+    let identity = context.get('guestIdentity');
     let newGuest: NewGuestIdentity | null = null;
     if (!identity) {
       newGuest = await buildNewGuestIdentity(
@@ -464,18 +505,25 @@ export function registerCommentMutationRoutes(
     let limited = await evaluateRateLimit(
       resolved.dataDb,
       actorScope,
-      RATE_LIMITS.commentCreateActor.limit,
+      resolved.policy.postsPerMinute,
       RATE_LIMITS.commentCreateActor.windowSeconds,
     );
     const clientIp = context.req.header('cf-connecting-ip');
     if (limited.allowed && clientIp) {
-      const ipScope = `comment:create:ip:${await sha256Hex(clientIp)}`;
+      const ipScope = await networkScope(context.env.CURSOR_SECRET, resolved.site.id, clientIp);
       limited = await evaluateRateLimit(
         resolved.dataDb,
         ipScope,
-        RATE_LIMITS.commentCreateIp.limit,
+        resolved.policy.ipPostsPerMinute,
         RATE_LIMITS.commentCreateIp.windowSeconds,
       );
+      if (!limited.allowed && resolved.policy.cooldownMinutes > 0) {
+        const expiresAt = Date.now() + resolved.policy.cooldownMinutes * 60000;
+        await resolved.dataDb
+          .insert(dataSchema.abuseBlocks)
+          .values({ scope: ipScope, expiresAt })
+          .onConflictDoUpdate({ target: dataSchema.abuseBlocks.scope, set: { expiresAt } });
+      }
     }
     if (!limited.allowed) {
       context.header('Retry-After', String(limited.retryAfterSeconds));
@@ -491,28 +539,70 @@ export function registerCommentMutationRoutes(
       );
     }
 
-    let authorName: string;
-    let authorUrl: string | null;
-    if (body.author) {
-      authorName = body.author.displayName;
-      authorUrl = body.author.websiteUrl ?? null;
-    } else if (newGuest) {
-      authorName = newGuest.actorRow.displayName;
-      authorUrl = newGuest.actorRow.websiteUrl;
-    } else {
-      const [actor] = await resolved.dataDb
-        .select()
-        .from(dataSchema.siteActors)
-        .where(eq(dataSchema.siteActors.id, identity.actorId))
-        .limit(1);
-      authorName = actor?.displayName ?? 'Guest';
-      authorUrl = actor?.websiteUrl ?? null;
+    const imageQuota = sql`(select count(*) from comments where site_id=${resolved.site.id} and image_key is not null)<${resolved.policy.imagesPerSite}`;
+    const hasImageSpace = async () =>
+      Boolean(await resolved.dataDb.get(sql`select 1 where ${imageQuota}`));
+    const quotaProblem = () =>
+      context.json(
+        createApiProblem(context, {
+          status: 409,
+          code: 'image_quota',
+          title: 'Comment image limit reached',
+          detail: 'This site has reached its image allowance. You can still post text.',
+        }),
+        409,
+      );
+    let png: Uint8Array<ArrayBuffer> | null = null;
+    if (body.image) {
+      if (!(await hasImageSpace())) return quotaProblem();
+      png = await sanitizePng(Uint8Array.from(atob(body.image.png), (ch) => ch.charCodeAt(0)));
+      if (!png)
+        return context.json(
+          createApiProblem(context, {
+            status: 400,
+            code: 'invalid_image',
+            title: 'Invalid PNG',
+            detail: 'Use a static PNG up to 512 by 512 pixels and 256 KiB.',
+          }),
+          400,
+        );
     }
 
+    const actor =
+      newGuest?.actorRow ??
+      (
+        await resolved.dataDb
+          .select()
+          .from(dataSchema.siteActors)
+          .where(eq(dataSchema.siteActors.id, identity.actorId))
+          .limit(1)
+      )[0];
+    if (actor?.status !== 'active') return context.json(guestSessionInvalidProblem(context), 403);
+    const authorName =
+      actor.kind === 'user' ? actor.displayName : (body.author?.displayName ?? actor.displayName);
+    const authorUrl =
+      actor.kind === 'user' ? actor.websiteUrl : (body.author?.websiteUrl ?? actor.websiteUrl);
+    page = await resolveOrCreatePage(resolved.dataDb, resolved.site.id, body.page.key, {
+      title: body.page.title,
+      canonicalUrl: body.page.canonicalUrl,
+    });
+    const decision = await moderate(body.content.value, resolved.policy, context.env);
+    const verdict =
+      png && decision.status === 'published'
+        ? { status: 'pending' as const, reason: 'image_review' }
+        : decision;
+    const visible = verdict.status === 'published';
     const now = new Date();
     const rendered = renderMarkdown(body.content.value);
     const commentId = uuidv7();
     const rootId = parent ? (parent.rootId ?? parent.id) : commentId;
+    const contentKey = await writeCommentObject(context.env, identity.actorId, body.content.value);
+    const imageKey = png ? await writeCommentObject(context.env, identity.actorId, png) : null;
+    const cleanup = async () => {
+      await context.env.CONTENT.delete(contentKey);
+      if (imageKey) await context.env.CONTENT.delete(imageKey);
+    };
+    const imageHeader = png && new DataView(png.buffer, png.byteOffset, png.byteLength);
     const commentRow: CommentDbRow = {
       id: commentId,
       siteId: resolved.site.id,
@@ -522,30 +612,40 @@ export function registerCommentMutationRoutes(
       replyToId: body.replyToId ?? null,
       depth: parent ? parent.depth + 1 : 0,
       actorId: identity.actorId,
+      avatarKey: actor.avatarKey,
       authorName,
       authorUrl,
-      sourceMarkdown: body.content.value,
+      sourceMarkdown: '',
+      contentKey,
+      imageKey,
+      imageDescription: body.image?.description ?? null,
+      imageWidth: imageHeader?.getUint32(16) ?? null,
+      imageHeight: imageHeader?.getUint32(20) ?? null,
       safeHtml: rendered.html,
       plainText: rendered.plainText,
       rendererVersion: MARKDOWN_RENDERER_VERSION,
-      status: 'published',
-      statusReason: null,
+      status: verdict.status,
+      statusReason: verdict.reason,
       upVotes: 0,
       downVotes: 0,
       replyCount: 0,
       version: 1,
       createdAt: now,
       updatedAt: now,
-      publishedAt: now,
+      publishedAt: visible ? now : null,
       deletedAt: null,
     };
 
     const responseBody: CreateCommentResponse = {
-      comment: toCommentPublic({ ...commentRow, rootId, status: 'published' }),
-      disposition: 'published',
+      comment: toCommentPublic({
+        ...commentRow,
+        rootId,
+        status: visible ? 'published' : 'pending',
+      }),
+      disposition: visible ? 'published' : 'pending',
       ...(newGuest ? { guestToken: newGuest.token } : {}),
     };
-    const responseJson = JSON.stringify(responseBody);
+    const responseJson = await sealReplay(responseBody, context.env.CURSOR_SECRET, scope);
     const requestId = context.get('requestId');
 
     // All-or-nothing write: comment, counters, outbox event, and the
@@ -560,6 +660,7 @@ export function registerCommentMutationRoutes(
               eq(idempotencyRecords.siteId, resolved.site.id),
               eq(idempotencyRecords.scope, COMMENT_IDEMPOTENCY_SCOPE),
               eq(idempotencyRecords.key, idempotencyKey),
+              lte(idempotencyRecords.expiresAt, new Date(nowMs)),
             ),
           ),
       );
@@ -568,8 +669,25 @@ export function registerCommentMutationRoutes(
       statements.push(resolved.dataDb.insert(dataSchema.siteActors).values(newGuest.actorRow));
       statements.push(resolved.dataDb.insert(dataSchema.guestSessions).values(newGuest.sessionRow));
     }
-    statements.push(resolved.dataDb.insert(comments).values(commentRow));
-    if (parent) {
+    // Resolve the author again inside the transaction, after moderation and
+    // object storage. A missing author aborts the batch via comments.actor_id
+    // NOT NULL, including counters, outbox and the new identity's session.
+    const liveAuthor = sql<string>`(select a.id from site_actors a join guest_sessions s on s.actor_id=a.id and s.site_id=a.site_id
+      join pages p on p.site_id=a.site_id and p.id=${page.id} and p.status='active'
+      where a.id=${identity.actorId} and a.site_id=${resolved.site.id} and a.status='active' and s.id=${identity.sessionId}
+      and s.revoked_at is null and s.expires_at>${Date.now()} and not exists(select 1 from account_bans b where b.user_id=a.user_id)
+      ${imageKey ? sql`and ${imageQuota}` : sql``}
+      ${
+        parent
+          ? sql`and exists(select 1 from comments parent join comments root on root.id=coalesce(parent.root_id,parent.id)
+        join comments target on target.id=${body.replyToId ?? parent.id} where parent.id=${parent.id} and parent.status='published'
+        and root.status in ('published','deleted') and target.status='published')`
+          : sql``
+      })`;
+    statements.push(
+      resolved.dataDb.insert(comments).values({ ...commentRow, actorId: liveAuthor }),
+    );
+    if (visible && parent) {
       statements.push(
         resolved.dataDb
           .update(comments)
@@ -577,18 +695,26 @@ export function registerCommentMutationRoutes(
           .where(eq(comments.id, parent.id)),
       );
     }
-    statements.push(
-      resolved.dataDb
-        .update(dataSchema.pages)
-        .set({
-          commentCount: sql`${dataSchema.pages.commentCount} + 1`,
-          ...(parent ? {} : { rootCount: sql`${dataSchema.pages.rootCount} + 1` }),
-          lastCommentedAt: now,
-          contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-          updatedAt: now,
-        })
-        .where(eq(dataSchema.pages.id, page.id)),
-    );
+    if (visible && parent?.rootId && parent.rootId !== parent.id)
+      statements.push(
+        resolved.dataDb
+          .update(comments)
+          .set({ replyCount: sql`${comments.replyCount}+1` })
+          .where(eq(comments.id, parent.rootId)),
+      );
+    if (visible)
+      statements.push(
+        resolved.dataDb
+          .update(dataSchema.pages)
+          .set({
+            commentCount: sql`${dataSchema.pages.commentCount} + 1`,
+            ...(parent ? {} : { rootCount: sql`${dataSchema.pages.rootCount} + 1` }),
+            lastCommentedAt: now,
+            contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
+            updatedAt: now,
+          })
+          .where(eq(dataSchema.pages.id, page.id)),
+      );
     statements.push(
       resolved.dataDb.insert(idempotencyRecords).values({
         siteId: resolved.site.id,
@@ -611,7 +737,51 @@ export function registerCommentMutationRoutes(
         }),
       ),
     );
-    await resolved.dataDb.batch(asBatch(statements));
+    if (actor.kind === 'user' && !(await stillAuthorized(context, resolved))) {
+      await cleanup();
+      return context.json(guestSessionInvalidProblem(context), 403);
+    }
+    try {
+      await resolved.dataDb.batch(asBatch(statements));
+    } catch (error) {
+      // A concurrent request with the same key may have committed first.
+      const [winner] = await lookup();
+      if (winner?.resourceId !== commentId) await cleanup();
+      const result = await replay(winner);
+      if (result) return result;
+      if (imageKey && !(await hasImageSpace())) return quotaProblem();
+      const currentPage = await resolved.dataDb
+        .select({ status: dataSchema.pages.status })
+        .from(dataSchema.pages)
+        .where(eq(dataSchema.pages.id, page.id))
+        .get();
+      if (currentPage?.status !== 'active')
+        return context.json(
+          createApiProblem(context, {
+            status: 403,
+            code: 'page_locked',
+            title: 'Page locked',
+            detail: 'Comments are locked for this page.',
+          }),
+          403,
+        );
+      if (
+        parent &&
+        ((await findComment(resolved, parent.id, true))?.status !== 'published' ||
+          (body.replyToId &&
+            (await findComment(resolved, body.replyToId, true))?.status !== 'published'))
+      )
+        return context.json(commentNotFoundProblem(context), 404);
+      if (
+        !newGuest &&
+        !(await resolved.dataDb
+          .get(sql`select a.id from site_actors a join guest_sessions s on s.actor_id=a.id
+        where a.id=${identity.actorId} and a.status='active' and s.id=${identity.sessionId} and s.revoked_at is null and s.expires_at>${Date.now()}
+        and not exists(select 1 from account_bans b where b.user_id=a.user_id)`))
+      )
+        return context.json(guestSessionInvalidProblem(context), 403);
+      throw error;
+    }
 
     context.header('Cache-Control', 'private, no-store');
     return context.json(responseBody, 201);
@@ -621,7 +791,7 @@ export function registerCommentMutationRoutes(
     const { siteKey, commentId } = context.req.valid('param');
     const body = context.req.valid('json');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(siteNotFoundProblem(context), 404);
     }
@@ -630,12 +800,12 @@ export function registerCommentMutationRoutes(
       return context.json(originProblem, 403);
     }
 
-    const auth = await requireGuest(context, resolved);
+    const auth = requireGuest(context);
     if ('problem' in auth) {
       return context.json(auth.problem, 403);
     }
     const comment = await findComment(resolved, commentId);
-    if (!comment || comment.status === 'deleted') {
+    if (!comment || comment.deletedAt || comment.status === 'deleted') {
       return context.json(commentNotFoundProblem(context), 404);
     }
     if (comment.actorId !== auth.identity.actorId) {
@@ -672,33 +842,71 @@ export function registerCommentMutationRoutes(
       );
     }
 
+    const editLimit = await evaluateRateLimit(
+      resolved.dataDb,
+      `comment:edit:actor:${guestActorFingerprint(auth.identity.actorId, resolved.site.id)}`,
+      resolved.policy.postsPerMinute,
+      RATE_LIMITS.commentCreateActor.windowSeconds,
+    );
+    if (!editLimit.allowed) {
+      context.header('Retry-After', String(editLimit.retryAfterSeconds));
+      return context.json(
+        createApiProblem(context, {
+          status: 429,
+          code: 'rate_limited',
+          title: 'Rate limit exceeded',
+          detail: 'Please wait before editing again.',
+          retryAfter: editLimit.retryAfterSeconds,
+        }),
+        429,
+      );
+    }
+
     const now = new Date();
     const rendered = renderMarkdown(body.content.value);
+    const verdict =
+      (comment.statusReason === 'operator' || comment.imageKey) && comment.status !== 'published'
+        ? { status: comment.status, reason: comment.statusReason }
+        : await moderate(body.content.value, resolved.policy, context.env);
     const nextVersion = comment.version + 1;
-    await resolved.dataDb.batch([
+    const contentKey = await writeCommentObject(context.env, comment.actorId, body.content.value);
+    if (!(await stillAuthorized(context, resolved))) {
+      await context.env.CONTENT.delete(contentKey);
+      return context.json(guestSessionInvalidProblem(context), 403);
+    }
+    const [edited] = await resolved.dataDb.batch([
       resolved.dataDb
         .update(comments)
         .set({
-          sourceMarkdown: body.content.value,
+          sourceMarkdown: '',
+          contentKey,
           safeHtml: rendered.html,
           plainText: rendered.plainText,
           rendererVersion: MARKDOWN_RENDERER_VERSION,
+          status: verdict.status,
+          statusReason: verdict.reason,
+          publishedAt: verdict.status === 'published' ? (comment.publishedAt ?? now) : null,
           version: nextVersion,
           updatedAt: now,
         })
-        .where(eq(comments.id, comment.id)),
-      resolved.dataDb
-        .update(dataSchema.pages)
-        .set({
-          contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-          updatedAt: now,
-        })
-        .where(eq(dataSchema.pages.id, comment.pageId)),
+        .where(
+          and(
+            eq(comments.id, comment.id),
+            eq(comments.version, comment.version),
+            isNull(comments.deletedAt),
+            sql`exists(select 1 from site_actors a where a.id=${comment.actorId} and a.status='active' and not exists(select 1 from account_bans b where b.user_id=a.user_id))
+          and exists(select 1 from pages p where p.id=${comment.pageId} and p.status='active')`,
+          ),
+        )
+        .returning({ id: comments.id }),
+      ...recountPage(resolved.dataDb, comment.pageId),
       resolved.dataDb.insert(dataSchema.outboxEvents).values(
         buildOutboxEventRow(
           resolved.site.id,
           context.get('requestId'),
-          'comment.edited.v1',
+          comment.status !== 'published' && verdict.status === 'published'
+            ? 'comment.created.v1'
+            : 'comment.edited.v1',
           comment.id,
           {
             commentId: comment.id,
@@ -710,18 +918,39 @@ export function registerCommentMutationRoutes(
       ),
     ]);
 
+    if (!edited.length) {
+      await context.env.CONTENT.delete(contentKey);
+      return context.json(
+        createApiProblem(context, {
+          status: 409,
+          code: 'version_conflict',
+          title: 'Version conflict',
+          detail: 'Reload the comment and retry.',
+        }),
+        409,
+      );
+    }
+    if (comment.contentKey) await context.env.CONTENT.delete(comment.contentKey);
     const fresh = await findComment(resolved, comment.id);
     if (!fresh) {
       throw new Error('comment vanished after update');
     }
     context.header('Cache-Control', 'private, no-store');
-    return context.json({ comment: projectComment(fresh) }, 200);
+    return context.json(
+      {
+        comment:
+          fresh.status === 'published'
+            ? projectComment(fresh)
+            : toCommentPublic({ ...fresh, rootId: fresh.rootId ?? fresh.id, status: 'pending' }),
+      },
+      200,
+    );
   });
 
   app.openapi(deleteCommentRoute, async (context) => {
     const { siteKey, commentId } = context.req.valid('param');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(siteNotFoundProblem(context), 404);
     }
@@ -730,12 +959,12 @@ export function registerCommentMutationRoutes(
       return context.json(originProblem, 403);
     }
 
-    const auth = await requireGuest(context, resolved);
+    const auth = requireGuest(context);
     if ('problem' in auth) {
       return context.json(auth.problem, 403);
     }
     const comment = await findComment(resolved, commentId);
-    if (!comment || comment.status === 'deleted') {
+    if (!comment || comment.deletedAt || comment.status === 'deleted') {
       return context.json(commentNotFoundProblem(context), 404);
     }
     if (comment.actorId !== auth.identity.actorId) {
@@ -751,57 +980,42 @@ export function registerCommentMutationRoutes(
     }
 
     const now = new Date();
-    const tombstone = comment.replyCount > 0;
-    const statements: BatchStatement[] = [];
-    if (tombstone) {
-      statements.push(
-        resolved.dataDb
-          .update(comments)
-          .set({
-            status: 'deleted' as const,
-            safeHtml: '',
-            plainText: '',
-            authorName: '',
-            authorUrl: null,
-            deletedAt: now,
-            version: comment.version + 1,
-            updatedAt: now,
-          })
-          .where(eq(comments.id, comment.id)),
-      );
-      statements.push(
-        resolved.dataDb
-          .update(dataSchema.pages)
-          .set({
-            contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(dataSchema.pages.id, comment.pageId)),
-      );
-    } else {
-      statements.push(resolved.dataDb.delete(comments).where(eq(comments.id, comment.id)));
-      if (comment.parentId !== null) {
-        statements.push(
-          resolved.dataDb
-            .update(comments)
-            .set({ replyCount: sql`max(${comments.replyCount} - 1, 0)`, updatedAt: now })
-            .where(eq(comments.id, comment.parentId)),
-        );
-      }
-      statements.push(
-        resolved.dataDb
-          .update(dataSchema.pages)
-          .set({
-            commentCount: sql`max(${dataSchema.pages.commentCount} - 1, 0)`,
-            ...(comment.parentId === null
-              ? { rootCount: sql`max(${dataSchema.pages.rootCount} - 1, 0)` }
-              : {}),
-            contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(dataSchema.pages.id, comment.pageId)),
-      );
-    }
+    const hasDependents = sql`exists(select 1 from comments child where child.parent_id=${comment.id} or child.reply_to_id=${comment.id})`;
+    const owned = and(
+      eq(comments.id, comment.id),
+      eq(comments.siteId, resolved.site.id),
+      eq(comments.actorId, auth.identity.actorId),
+      isNull(comments.deletedAt),
+    );
+    const statements: BatchStatement[] = [
+      resolved.dataDb
+        .update(comments)
+        .set({
+          status: sql`case when status='published' then 'deleted' else 'rejected' end`,
+          sourceMarkdown: '',
+          contentKey: null,
+          imageKey: null,
+          imageDescription: null,
+          imageWidth: null,
+          imageHeight: null,
+          avatarKey: null,
+          safeHtml: '',
+          plainText: '',
+          authorName: '',
+          authorUrl: null,
+          deletedAt: now,
+          version: sql`${comments.version}+1`,
+          updatedAt: now,
+        })
+        .where(and(owned, hasDependents)),
+      resolved.dataDb.delete(comments).where(and(owned, sql`not ${hasDependents}`)),
+    ];
+    statements.push(
+      ...recountPage(resolved.dataDb, comment.pageId),
+      resolved.dataDb
+        .delete(dataSchema.idempotencyRecords)
+        .where(eq(dataSchema.idempotencyRecords.resourceId, comment.id)),
+    );
     statements.push(
       resolved.dataDb.insert(dataSchema.outboxEvents).values(
         buildOutboxEventRow(
@@ -819,6 +1033,8 @@ export function registerCommentMutationRoutes(
       ),
     );
     await resolved.dataDb.batch(asBatch(statements));
+    if (comment.imageKey) await context.env.CONTENT.delete(comment.imageKey);
+    if (comment.contentKey) await context.env.CONTENT.delete(comment.contentKey);
 
     context.header('Cache-Control', 'private, no-store');
     return context.body(null, 204);
@@ -828,7 +1044,7 @@ export function registerCommentMutationRoutes(
     const { siteKey, commentId } = context.req.valid('param');
     const body = context.req.valid('json');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(siteNotFoundProblem(context), 404);
     }
@@ -837,12 +1053,12 @@ export function registerCommentMutationRoutes(
       return context.json(originProblem, 403);
     }
 
-    const auth = await requireGuest(context, resolved);
+    const auth = requireGuest(context);
     if ('problem' in auth) {
       return context.json(auth.problem, 403);
     }
-    const comment = await findComment(resolved, commentId);
-    if (!comment || comment.status === 'deleted') {
+    const comment = await findComment(resolved, commentId, true);
+    if (comment?.status !== 'published') {
       return context.json(commentNotFoundProblem(context), 404);
     }
 
@@ -850,7 +1066,7 @@ export function registerCommentMutationRoutes(
     const voteLimit = await evaluateRateLimit(
       resolved.dataDb,
       `comment:vote:actor:${fingerprint}`,
-      RATE_LIMITS.voteActor.limit,
+      resolved.policy.votesPerMinute,
       RATE_LIMITS.voteActor.windowSeconds,
     );
     if (!voteLimit.allowed) {
@@ -869,69 +1085,36 @@ export function registerCommentMutationRoutes(
 
     const value = body.value === 'up' ? 1 : -1;
     const votes = dataSchema.commentVotes;
-    const [existing] = await resolved.dataDb
-      .select()
-      .from(votes)
-      .where(
-        and(
-          eq(votes.siteId, resolved.site.id),
-          eq(votes.commentId, comment.id),
-          eq(votes.actorFingerprint, fingerprint),
-        ),
-      )
-      .limit(1);
-
     const now = new Date();
-    const upDelta = existing ? (existing.value === value ? 0 : value) : value === 1 ? 1 : 0;
-    const downDelta = existing ? (existing.value === value ? 0 : -value) : value === -1 ? 1 : 0;
-    const statements: BatchStatement[] = [];
-    if (!existing) {
-      statements.push(
-        resolved.dataDb.insert(votes).values({
-          id: uuidv7(),
-          siteId: resolved.site.id,
-          commentId: comment.id,
-          actorFingerprint: fingerprint,
-          value,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
-    } else if (existing.value !== value) {
-      statements.push(
-        resolved.dataDb
-          .update(votes)
-          .set({ value, updatedAt: now })
-          .where(eq(votes.id, existing.id)),
-      );
-    }
-    if (upDelta !== 0 || downDelta !== 0) {
-      statements.push(
-        resolved.dataDb
-          .update(comments)
-          .set({
-            upVotes: sql`max(${comments.upVotes} + ${upDelta}, 0)`,
-            downVotes: sql`max(${comments.downVotes} + ${downDelta}, 0)`,
-            updatedAt: now,
-          })
-          .where(eq(comments.id, comment.id)),
-        resolved.dataDb
-          .update(dataSchema.pages)
-          .set({
-            contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(dataSchema.pages.id, comment.pageId)),
-      );
-    }
-    if (statements.length > 0) {
-      await resolved.dataDb.batch(asBatch(statements));
+    const [stored] = await resolved.dataDb.batch([
+      resolved.dataDb
+        .insert(votes)
+        .select(
+          sql`select ${uuidv7()},a.site_id,c.id,${fingerprint},${value},${now.getTime()},${now.getTime()}
+          from site_actors a join guest_sessions s on s.actor_id=a.id and s.site_id=a.site_id
+          join comments c on c.id=${commentId} and c.site_id=a.site_id
+          join pages p on p.id=c.page_id and p.site_id=c.site_id and p.status='active'
+          join comments root on root.id=coalesce(c.root_id,c.id) and root.site_id=c.site_id and root.page_id=c.page_id
+          where a.id=${auth.identity.actorId} and a.site_id=${resolved.site.id} and a.status='active'
+          and s.id=${auth.identity.sessionId} and s.revoked_at is null and s.expires_at>${now.getTime()}
+          and c.status='published' and root.status in ('published','deleted')
+          and not exists(select 1 from account_bans b where b.user_id=a.user_id)`,
+        )
+        .onConflictDoUpdate({
+          target: [votes.siteId, votes.commentId, votes.actorFingerprint],
+          set: { value, updatedAt: now },
+        })
+        .returning({ id: votes.id }),
+      ...refreshVotes(resolved, comment),
+    ]);
+    if (!stored.length) {
+      if (!(await stillAuthorized(context, resolved)))
+        return context.json(guestSessionInvalidProblem(context), 403);
+      return context.json(commentNotFoundProblem(context), 404);
     }
 
-    const fresh = await findComment(resolved, comment.id);
-    if (!fresh) {
-      throw new Error('comment vanished after vote');
-    }
+    const fresh = await findComment(resolved, comment.id, true);
+    if (fresh?.status !== 'published') return context.json(commentNotFoundProblem(context), 404);
     context.header('Cache-Control', 'private, no-store');
     return context.json({ comment: projectComment(fresh, body.value) }, 200);
   });
@@ -939,7 +1122,7 @@ export function registerCommentMutationRoutes(
   app.openapi(deleteVoteRoute, async (context) => {
     const { siteKey, commentId } = context.req.valid('param');
 
-    const resolved = await resolveSiteContext(context.env, siteKey);
+    const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
       return context.json(siteNotFoundProblem(context), 404);
     }
@@ -948,56 +1131,48 @@ export function registerCommentMutationRoutes(
       return context.json(originProblem, 403);
     }
 
-    const auth = await requireGuest(context, resolved);
+    const auth = requireGuest(context);
     if ('problem' in auth) {
       return context.json(auth.problem, 403);
     }
-    const comment = await findComment(resolved, commentId);
-    if (!comment || comment.status === 'deleted') {
+    const comment = await findComment(resolved, commentId, true);
+    if (comment?.status !== 'published') {
       return context.json(commentNotFoundProblem(context), 404);
     }
 
     const fingerprint = guestActorFingerprint(auth.identity.actorId, resolved.site.id);
     const votes = dataSchema.commentVotes;
-    const [existing] = await resolved.dataDb
-      .select()
-      .from(votes)
-      .where(
-        and(
-          eq(votes.siteId, resolved.site.id),
-          eq(votes.commentId, comment.id),
-          eq(votes.actorFingerprint, fingerprint),
+    await resolved.dataDb.batch([
+      resolved.dataDb
+        .delete(votes)
+        .where(
+          and(
+            eq(votes.siteId, resolved.site.id),
+            eq(votes.commentId, comment.id),
+            eq(votes.actorFingerprint, fingerprint),
+          ),
         ),
-      )
-      .limit(1);
-
-    if (existing) {
-      const now = new Date();
-      await resolved.dataDb.batch([
-        resolved.dataDb.delete(votes).where(eq(votes.id, existing.id)),
-        resolved.dataDb
-          .update(comments)
-          .set({
-            upVotes: sql`max(${comments.upVotes} - ${existing.value === 1 ? 1 : 0}, 0)`,
-            downVotes: sql`max(${comments.downVotes} - ${existing.value === -1 ? 1 : 0}, 0)`,
-            updatedAt: now,
-          })
-          .where(eq(comments.id, comment.id)),
-        resolved.dataDb
-          .update(dataSchema.pages)
-          .set({
-            contentVersion: sql`${dataSchema.pages.contentVersion} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(dataSchema.pages.id, comment.pageId)),
-      ]);
-    }
-
-    const fresh = await findComment(resolved, comment.id);
-    if (!fresh) {
-      throw new Error('comment vanished after vote removal');
-    }
+      ...refreshVotes(resolved, comment),
+    ]);
+    const fresh = await findComment(resolved, comment.id, true);
+    if (fresh?.status !== 'published') return context.json(commentNotFoundProblem(context), 404);
     context.header('Cache-Control', 'private, no-store');
     return context.json({ comment: projectComment(fresh, null) }, 200);
   });
+}
+
+function refreshVotes(resolved: SiteContext, comment: CommentDbRow) {
+  return [
+    resolved.dataDb
+      .update(comments)
+      .set({
+        upVotes: sql`(select count(*) from comment_votes where comment_id=${comment.id} and value=1)`,
+        downVotes: sql`(select count(*) from comment_votes where comment_id=${comment.id} and value=-1)`,
+      })
+      .where(eq(comments.id, comment.id)),
+    resolved.dataDb
+      .update(dataSchema.pages)
+      .set({ contentVersion: sql`${dataSchema.pages.contentVersion}+1` })
+      .where(eq(dataSchema.pages.id, comment.pageId)),
+  ] as const;
 }

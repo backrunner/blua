@@ -52,6 +52,13 @@ describe('public contracts', () => {
     expect(result.success).toBe(false);
   });
 
+  it('accepts a private article origin and excludes credentials from public URLs', () => {
+    const schema = createCommentRequestSchema.shape.page.shape.canonicalUrl;
+    for (const url of ['http://127.0.0.1:8080/post', 'http://[::1]/post', 'https://intranet/post'])
+      expect(schema.safeParse(url).success).toBe(true);
+    expect(schema.safeParse('https://member:secret@site.example/post').success).toBe(false);
+  });
+
   it('accepts a valid public bootstrap response', () => {
     const result = publicBootstrapResponseSchema.safeParse({
       site: {

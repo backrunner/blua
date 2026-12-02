@@ -1,10 +1,8 @@
-import { dataSchema } from '@blua/db';
+import type { dataSchema } from '@blua/db';
 import { generateGuestToken, hashGuestToken } from '@blua/domain';
-import { and, eq } from 'drizzle-orm';
 
 import { sha256Hex } from './hash.js';
 import { uuidv7 } from './ids.js';
-import type { DataDatabase } from './site.js';
 
 export const GUEST_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const GUEST_TOKEN_HEADER = 'Blua-Guest-Token';
@@ -12,28 +10,6 @@ export const GUEST_TOKEN_HEADER = 'Blua-Guest-Token';
 export interface GuestIdentity {
   readonly actorId: string;
   readonly sessionId: string;
-}
-
-export async function resolveGuestIdentity(
-  dataDb: DataDatabase,
-  siteId: string,
-  token: string,
-): Promise<GuestIdentity | null> {
-  const tokenHash = await hashGuestToken(token);
-  const [session] = await dataDb
-    .select()
-    .from(dataSchema.guestSessions)
-    .where(
-      and(
-        eq(dataSchema.guestSessions.siteId, siteId),
-        eq(dataSchema.guestSessions.tokenHash, tokenHash),
-      ),
-    )
-    .limit(1);
-  if (session?.revokedAt !== null || session.expiresAt.getTime() <= Date.now()) {
-    return null;
-  }
-  return { actorId: session.actorId, sessionId: session.id };
 }
 
 export type ActorRow = typeof dataSchema.siteActors.$inferSelect;
@@ -62,6 +38,9 @@ export async function buildNewGuestIdentity(
     id: uuidv7(),
     siteId,
     kind: 'guest',
+    avatarKey: null,
+    userId: null,
+    notify: false,
     displayName,
     websiteUrl,
     status: 'active',
@@ -74,6 +53,7 @@ export async function buildNewGuestIdentity(
     actorId: actorRow.id,
     tokenHash,
     originHash,
+    authSessionId: null,
     expiresAt: new Date(now.getTime() + GUEST_SESSION_TTL_MS),
     revokedAt: null,
     createdAt: now,

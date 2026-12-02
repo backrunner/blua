@@ -89,6 +89,13 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('  \n\n ')).toEqual({ html: '', plainText: '' });
   });
 
+  it('treats whitespace-only lines between paragraphs as blank separators instead of blockquotes', () => {
+    const { html, plainText } = renderMarkdown('first\n\n   \n\t\nsecond');
+
+    expect(html).toBe('<p>first</p>\n<p>second</p>');
+    expect(plainText).toBe('first\n\nsecond');
+  });
+
   it('exposes the renderer version', () => {
     expect(MARKDOWN_RENDERER_VERSION).toBe(1);
   });

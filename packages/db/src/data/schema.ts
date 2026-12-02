@@ -1,4 +1,4 @@
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import {
   type AnySQLiteColumn,
   index,
@@ -48,6 +48,12 @@ export const comments = sqliteTable(
     actorId: text('actor_id').notNull(),
     authorName: text('author_name').notNull().default(''),
     authorUrl: text('author_url'),
+    avatarKey: text('avatar_key'),
+    contentKey: text('content_key'),
+    imageKey: text('image_key'),
+    imageDescription: text('image_description'),
+    imageWidth: integer('image_width'),
+    imageHeight: integer('image_height'),
     sourceMarkdown: text('source_markdown').notNull(),
     safeHtml: text('safe_html').notNull(),
     plainText: text('plain_text').notNull(),
@@ -66,6 +72,18 @@ export const comments = sqliteTable(
     deletedAt: integer('deleted_at', { mode: 'timestamp_ms' }),
   },
   (table) => [
+    index('comments_public_roots_idx')
+      .on(table.siteId, table.pageId, table.createdAt, table.id)
+      .where(sql`parent_id is null and status in ('published','deleted')`),
+    index('comments_public_thread_idx')
+      .on(table.siteId, table.pageId, table.rootId, table.createdAt, table.id)
+      .where(sql`status in ('published','deleted')`),
+    index('comments_image_key_idx').on(table.imageKey),
+    index('comments_site_image_idx').on(table.siteId, table.imageKey),
+    index('comments_content_key_idx').on(table.contentKey),
+    index('comments_actor_idx').on(table.siteId, table.actorId),
+    index('comments_reply_target_idx').on(table.replyToId),
+    index('comments_parent_idx').on(table.parentId),
     index('comments_site_page_status_created_idx').on(
       table.siteId,
       table.pageId,
@@ -93,6 +111,9 @@ export const siteActors = sqliteTable(
       .notNull()
       .default('guest'),
     displayName: text('display_name').notNull(),
+    userId: text('user_id'),
+    avatarKey: text('avatar_key'),
+    notify: integer('notify', { mode: 'boolean' }).notNull().default(false),
     websiteUrl: text('website_url'),
     status: text('status', { enum: ['active', 'restricted', 'blocked'] })
       .notNull()
@@ -100,7 +121,11 @@ export const siteActors = sqliteTable(
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
   },
-  (table) => [index('site_actors_site_idx').on(table.siteId)],
+  (table) => [
+    index('site_actors_site_idx').on(table.siteId),
+    index('site_actors_avatar_idx').on(table.avatarKey),
+    uniqueIndex('site_actor_user_unique').on(table.siteId, table.userId),
+  ],
 );
 
 export const guestSessions = sqliteTable(
@@ -113,6 +138,7 @@ export const guestSessions = sqliteTable(
       .references(() => siteActors.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull(),
     originHash: text('origin_hash'),
+    authSessionId: text('auth_session_id'),
     expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
     revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
     createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
@@ -195,4 +221,44 @@ export const rateLimitWindows = sqliteTable(
     count: integer('count').notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.scope, table.windowStart] })],
+);
+
+export const privacyRequests = sqliteTable('privacy_requests', {
+  id: text('id').primaryKey(),
+  subject: text('subject').notNull().unique(),
+  kind: text('kind', { enum: ['site', 'account'] }).notNull(),
+  createdAt: integer('created_at').notNull(),
+  completedAt: integer('completed_at'),
+});
+export const abuseBlocks = sqliteTable('abuse_blocks', {
+  scope: text('scope').primaryKey(),
+  expiresAt: integer('expires_at').notNull(),
+});
+export const deliveries = sqliteTable(
+  'deliveries',
+  {
+    eventId: text('event_id').notNull(),
+    channel: text('channel').notNull(),
+    sentAt: integer('sent_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.channel] })],
+);
+
+export const accountBans = sqliteTable('account_bans', {
+  userId: text('user_id').primaryKey(),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const replyReads = sqliteTable(
+  'reply_reads',
+  {
+    actorId: text('actor_id')
+      .notNull()
+      .references(() => siteActors.id, { onDelete: 'cascade' }),
+    commentId: text('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    readAt: integer('read_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.actorId, t.commentId] })],
 );

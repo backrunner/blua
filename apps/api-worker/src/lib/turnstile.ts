@@ -5,13 +5,14 @@ export interface TurnstileVerifyInput {
   readonly token: string;
   readonly remoteIp: string | null;
   readonly requestId: string;
+  /** Widget action the token must carry; defaults to the comment form. */
+  readonly action?: string;
 }
 
 export type TurnstileVerifier = (input: TurnstileVerifyInput) => Promise<boolean>;
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const SITEVERIFY_TIMEOUT_MS = 5000;
-const EXPECTED_ACTION = 'comment-create';
 
 interface SiteverifyResponse {
   readonly success?: unknown;
@@ -41,8 +42,12 @@ export const siteverifyTurnstile: TurnstileVerifier = async (input) => {
       return false;
     }
     // Cloudflare echoes the action seen at widget render time; it must match
-    // the comment-create flow when present.
-    if (result.action !== undefined && result.action !== EXPECTED_ACTION) {
+    // the flow that rendered it (comment-create or login).
+    const expectedAction = input.action ?? 'comment-create';
+    if (
+      result.action !== expectedAction &&
+      !(input.secret === '1x0000000000000000000000000000000AA' && result.action === 'test')
+    ) {
       return false;
     }
     return true;
@@ -52,7 +57,7 @@ export const siteverifyTurnstile: TurnstileVerifier = async (input) => {
       requestId: input.requestId,
       errorClass: classifyError(error),
       method: 'POST',
-      route: '/v1/sites/:siteKey/comments',
+      route: input.action === 'login' ? '/api/auth/sign-in/email' : '/v1/sites/:siteKey/comments',
     });
     return false;
   }

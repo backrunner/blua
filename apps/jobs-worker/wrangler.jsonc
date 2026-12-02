@@ -10,6 +10,12 @@
     "APP_VERSION": "0.0.0",
     "ENVIRONMENT": "development",
   },
+  "d1_databases": [
+    { "binding": "CONTROL", "database_name": "blua-control-dev" },
+    { "binding": "DATA_00", "database_name": "blua-data-00-dev" },
+  ],
+  "r2_buckets": [{ "binding": "CONTENT", "bucket_name": "blua-content-dev" }],
+  "send_email": [{ "name": "EMAIL" }],
   "queues": {
     "producers": [
       {
@@ -28,7 +34,7 @@
     ],
   },
   "triggers": {
-    "crons": ["*/15 * * * *"],
+    "crons": ["* * * * *"],
   },
   "observability": {
     "enabled": true,

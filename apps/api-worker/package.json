@@ -19,14 +19,17 @@
     "@blua/db": "workspace:*",
     "@blua/domain": "workspace:*",
     "@blua/security": "workspace:*",
-    "@hono/zod-openapi": "1.5.1",
+    "@hono/zod-openapi": "1.6.3",
     "drizzle-orm": "0.45.2",
-    "hono": "4.12.33",
-    "zod": "4.4.3"
+    "hono": "4.13.23",
+    "zod": "4.6.7",
+    "better-auth": "1.7.29",
+    "@better-auth/drizzle-adapter": "1.7.29",
+    "@blua/services": "workspace:*"
   },
   "devDependencies": {
-    "@vitest/expect": "4.1.10",
-    "@vitest/runner": "4.1.10",
+    "@vitest/expect": "4.1.12",
+    "@vitest/runner": "4.1.12",
     "@types/chai": "5.2.3",
     "prettier": "3.9.6"
   }

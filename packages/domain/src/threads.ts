@@ -8,6 +8,10 @@ export interface CommentRow {
   readonly replyToId: string | null;
   readonly depth: number;
   readonly authorName: string;
+  readonly avatarKey?: string | null;
+  readonly imageDescription?: string | null;
+  readonly imageWidth?: number | null;
+  readonly imageHeight?: number | null;
   readonly authorUrl: string | null;
   readonly safeHtml: string;
   readonly plainText: string;
@@ -23,6 +27,7 @@ export interface CommentAuthorView {
   readonly name: string;
   readonly websiteUrl?: string;
   readonly badge?: string;
+  readonly avatarKey?: string;
 }
 
 export interface CommentPublicView {
@@ -33,6 +38,9 @@ export interface CommentPublicView {
   readonly replyToId: string | null;
   readonly depth: number;
   readonly author: CommentAuthorView;
+  readonly imageDescription?: string;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
   readonly safeHtml: string;
   readonly plainText: string;
   readonly status: 'published' | 'pending' | 'deleted';
@@ -77,7 +85,15 @@ export function toCommentPublic(
     rootId: row.rootId,
     replyToId: row.replyToId,
     depth: row.depth,
-    author,
+    author: !tombstone && row.avatarKey ? { ...author, avatarKey: row.avatarKey } : author,
+    ...(row.status === 'published' && row.imageDescription
+      ? {
+          imageDescription: row.imageDescription,
+          ...(row.imageWidth && row.imageHeight
+            ? { imageWidth: row.imageWidth, imageHeight: row.imageHeight }
+            : {}),
+        }
+      : {}),
     safeHtml: tombstone ? '' : row.safeHtml,
     plainText: tombstone ? '' : row.plainText,
     status: row.status,

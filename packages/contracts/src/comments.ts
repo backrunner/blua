@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+// Embeds can run on intranets, IPv4/IPv6 hosts and localhost as well as public DNS.
+const webUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = URL.parse(value);
+  return url !== null && !url.username && !url.password;
+}, 'Expected an HTTP(S) URL without credentials');
+
 const isoDateTimeSchema = z.iso.datetime({ offset: true });
 
 export const commentAuthorSchema = z
@@ -7,7 +13,8 @@ export const commentAuthorSchema = z
     // Tombstoned comments project an empty author name; non-empty is enforced
     // at write time by createCommentRequestSchema.
     name: z.string().max(80),
-    websiteUrl: z.httpUrl().optional(),
+    avatarKey: z.string().uuid().optional(),
+    websiteUrl: webUrl.optional(),
   })
   .meta({ id: 'CommentAuthor' });
 
@@ -22,6 +29,9 @@ export const commentPublicSchema = z
     author: commentAuthorSchema.extend({
       badge: z.string().min(1).max(40).optional(),
     }),
+    imageDescription: z.string().max(160).optional(),
+    imageWidth: z.number().int().min(1).max(512).optional(),
+    imageHeight: z.number().int().min(1).max(512).optional(),
     safeHtml: z.string(),
     plainText: z.string(),
     status: z.enum(['published', 'pending', 'deleted']),
@@ -49,7 +59,7 @@ export const pagePublicSchema = z
     id: z.string().min(1),
     key: z.string().min(1).max(500),
     title: z.string().max(300).nullable(),
-    canonicalUrl: z.httpUrl().nullable(),
+    canonicalUrl: webUrl.nullable(),
     status: z.enum(['active', 'locked', 'hidden']),
     commentCount: z.number().int().nonnegative(),
     rootCount: z.number().int().nonnegative(),
@@ -74,7 +84,9 @@ export const sitePublicSchema = z
     features: z.strictObject({
       guestCommenting: z.boolean(),
       voting: z.boolean(),
+      commentImages: z.boolean().optional(),
     }),
+    privacyUrl: webUrl.optional(),
     challenge: siteChallengeSchema.optional(),
   })
   .meta({ id: 'SitePublic' });
@@ -101,18 +113,31 @@ export const createCommentRequestSchema = z
     page: z.strictObject({
       key: z.string().min(1).max(500),
       title: z.string().min(1).max(300).optional(),
-      canonicalUrl: z.httpUrl().optional(),
+      canonicalUrl: webUrl.optional(),
     }),
     parentId: z.string().min(1).nullable().optional(),
     replyToId: z.string().min(1).nullable().optional(),
     content: z.strictObject({
       format: z.literal('markdown'),
-      value: z.string().min(1).max(10000),
+      value: z
+        .string()
+        .min(1)
+        .max(10000)
+        .refine((text) => text.trim().length > 0, 'Comment text is required'),
     }),
+    image: z
+      .strictObject({
+        png: z
+          .base64()
+          .min(1)
+          .max(4 * Math.ceil((256 * 1024) / 3)),
+        description: z.string().trim().min(1).max(160),
+      })
+      .optional(),
     author: z
       .strictObject({
         displayName: z.string().min(1).max(80),
-        websiteUrl: z.httpUrl().optional(),
+        websiteUrl: webUrl.optional(),
       })
       .optional(),
     challenge: challengeSchema.optional(),
@@ -136,7 +161,11 @@ export const updateCommentRequestSchema = z
   .strictObject({
     content: z.strictObject({
       format: z.literal('markdown'),
-      value: z.string().min(1).max(10000),
+      value: z
+        .string()
+        .min(1)
+        .max(10000)
+        .refine((text) => text.trim().length > 0, 'Comment text is required'),
     }),
     version: z.number().int().min(1),
   })
