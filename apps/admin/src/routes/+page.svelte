@@ -1,432 +1,223 @@
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import {
     Activity,
-    Boxes,
+    ArrowRight,
     CircleCheck,
+    CircleDashed,
     CircleX,
     Database,
     Gauge,
     RefreshCw,
-    ServerCog,
     TriangleAlert,
   } from 'lucide-svelte';
+  import { translate } from '@blua/embed';
   import type { PageData } from './$types';
-
+  import { originCount } from '#lib/labels.js';
   let { data }: { data: PageData } = $props();
-  let refreshing = $state(false);
-  let refreshMessage = $state('');
-
-  const readyChecks = $derived(data.api.checks.filter((check) => check.status === 'ok').length);
-
-  function stateLabel(state: PageData['api']['state']): string {
-    if (state === 'operational') return 'Operational';
-    if (state === 'degraded') return 'Degraded';
-    return 'Unavailable';
-  }
-
-  async function refresh(): Promise<void> {
+  const t = (key: string, params: Record<string, string | number> = {}) =>
+    translate(data.locale, key, params);
+  let refreshing = $state(false),
+    refreshMessage = $state('');
+  const readyChecks = $derived(data.api.checks.filter((c) => c.status === 'ok').length);
+  const stateLabel = (s: string) =>
+    t(s === 'operational' ? 'Operational' : s === 'degraded' ? 'Degraded' : 'Unavailable');
+  const checkLabel = (name: string) =>
+    name === 'control-d1'
+      ? t('Control database')
+      : name.startsWith('data-')
+        ? t('Comment data')
+        : name;
+  async function refresh() {
     if (refreshing) return;
     refreshing = true;
-    refreshMessage = 'Refreshing system status.';
+    refreshMessage = '';
     try {
       await invalidateAll();
-      refreshMessage = `Status updated. API is ${stateLabel(data.api.state).toLowerCase()}.`;
+      refreshMessage = stateLabel(data.api.state);
     } catch {
-      refreshMessage = 'Status refresh failed. The previous result remains visible.';
+      refreshMessage = t('Request failed');
     } finally {
       refreshing = false;
     }
   }
+  const steps = $derived([
+    {
+      done: data.sites.length > 0,
+      title: 'Add a site',
+      text: 'Register the site key and the origins allowed to embed comments.',
+      href: resolve('/settings'),
+      action: data.sites.length ? 'Manage sites' : 'Add site',
+    },
+    {
+      done: false,
+      title: 'Copy the embed code',
+      text: 'Preview the widget with your theme, then paste the snippet into your pages.',
+      href: resolve('/components'),
+      action: 'Open components',
+    },
+    {
+      done: false,
+      title: 'Moderate comments',
+      text: 'Approve, reject or mark comments as spam and block abusive authors.',
+      href: resolve('/comments'),
+      action: 'Open comments',
+    },
+  ]);
 </script>
 
-<svelte:head>
-  <title>System status | Blua</title>
-  <meta name="description" content="Blua system status" />
-</svelte:head>
-
-<div class="status-page" aria-busy={refreshing}>
+<svelte:head><title>{t('System status')} | Blua</title></svelte:head>
+<div class="page" aria-busy={refreshing}>
   <p class="sr-only" role="status">{refreshMessage}</p>
-
-  <header class="page-header" id="overview">
+  <header class="page-header">
     <div>
-      <div class="eyebrow">{data.runtime.environment} environment</div>
-      <h1>System status</h1>
-      <p class="page-subtitle">Worker health and storage readiness at a glance.</p>
+      <div class="eyebrow">{t('Overview')}</div>
+      <h1>{t('System status')}</h1>
+      <p class="page-subtitle">
+        {t('Last checked')} ·
+        <time datetime={data.api.checkedAt}
+          >{new Date(data.api.checkedAt).toLocaleString(data.locale)}</time
+        >
+      </p>
     </div>
-    <div class="header-actions">
-      <div class="last-check">
-        <span>Last checked</span>
-        <time datetime={data.api.checkedAt}>{data.api.checkedAt.slice(11, 19)} UTC</time>
-      </div>
-      <button
-        class="icon-button"
-        type="button"
-        title={refreshing ? 'Refreshing status' : 'Refresh status'}
-        aria-label={refreshing ? 'Refreshing status' : 'Refresh status'}
-        disabled={refreshing}
-        onclick={refresh}
-      >
-        <RefreshCw
-          class={refreshing ? 'spinning' : ''}
-          size={18}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      </button>
-    </div>
+    <button class="btn" type="button" onclick={refresh} disabled={refreshing}>
+      <RefreshCw size={16} class={refreshing ? 'spinning' : ''} aria-hidden="true" />
+      {t('Refresh')}
+    </button>
   </header>
 
-  <section class="status-band" aria-labelledby="status-summary-heading">
-    <h2 class="sr-only" id="status-summary-heading">Status summary</h2>
-    <div class="metric">
-      <span class="metric-icon pink" aria-hidden="true">
-        <Activity size={18} strokeWidth={2} />
-      </span>
-      <span>
-        <span class="metric-label">API Worker</span>
-        <strong class="state-value {data.api.state}">
-          {#if data.api.state === 'operational'}
-            <CircleCheck size={18} strokeWidth={2} aria-hidden="true" />
-          {:else if data.api.state === 'degraded'}
-            <TriangleAlert size={18} strokeWidth={2} aria-hidden="true" />
-          {:else}
-            <CircleX size={18} strokeWidth={2} aria-hidden="true" />
-          {/if}
-          {stateLabel(data.api.state)}
-        </strong>
-      </span>
-    </div>
-    <div class="metric">
-      <span class="metric-icon mint" aria-hidden="true">
-        <Database size={18} strokeWidth={2} />
-      </span>
-      <span>
-        <span class="metric-label">Storage probes</span>
-        <strong>{readyChecks} of {data.api.checks.length} ready</strong>
-      </span>
-    </div>
-    <div class="metric">
-      <span class="metric-icon sky" aria-hidden="true">
-        <Gauge size={18} strokeWidth={2} />
-      </span>
-      <span>
-        <span class="metric-label">Binding latency</span>
-        <strong>{data.api.latencyMs === null ? 'Not available' : `${data.api.latencyMs} ms`}</strong
-        >
-      </span>
-    </div>
-  </section>
-
   {#if data.api.state !== 'operational'}
-    <section class="service-notice {data.api.state}" aria-labelledby="service-notice-heading">
-      <div class="notice-icon" aria-hidden="true">
-        {#if data.api.state === 'degraded'}
-          <TriangleAlert size={19} strokeWidth={2} />
-        {:else}
-          <CircleX size={19} strokeWidth={2} />
-        {/if}
-      </div>
-      <div>
-        <h2 id="service-notice-heading">
-          {data.api.state === 'degraded'
-            ? 'Some health checks failed'
-            : 'API status is unavailable'}
-        </h2>
-        <p>
-          {data.api.state === 'degraded'
-            ? 'Review storage readiness before making operational changes.'
-            : 'The admin worker could not read the API health endpoint. Displayed data may be stale.'}
-        </p>
-      </div>
-    </section>
+    <div class="alert {data.api.state === 'degraded' ? 'warning' : ''}" role="alert">
+      <TriangleAlert size={18} aria-hidden="true" />
+      <span
+        >{t(
+          data.api.state === 'degraded'
+            ? 'Some health checks failed. Review storage readiness before making changes.'
+            : 'The API health endpoint could not be read. Displayed data may be stale.',
+        )}</span
+      >
+    </div>
   {/if}
 
-  <section class="section" id="storage" aria-labelledby="storage-heading">
-    <div class="section-heading">
-      <div class="heading-icon" aria-hidden="true">
-        <Database size={18} strokeWidth={2} />
-      </div>
+  <section class="metrics" aria-label={t('Storage readiness')}>
+    <div class="card metric">
+      <span
+        class="card-icon {data.api.state === 'operational' ? 'mint' : 'danger'}"
+        aria-hidden="true"
+      >
+        <Activity size={18} />
+      </span>
       <div>
-        <h2 id="storage-heading">Storage readiness</h2>
-        <p>Reported through the API service binding</p>
+        <span class="metric-label">API</span>
+        <strong class="state {data.api.state}">
+          {#if data.api.state === 'operational'}<CircleCheck size={17} aria-hidden="true" />
+          {:else if data.api.state === 'degraded'}<TriangleAlert size={17} aria-hidden="true" />
+          {:else}<CircleX size={17} aria-hidden="true" />{/if}
+          {stateLabel(data.api.state)}
+        </strong>
       </div>
     </div>
-
-    <div class="table-frame">
-      <table>
-        <caption class="sr-only">Storage dependency health checks</caption>
-        <thead>
-          <tr>
-            <th scope="col">Dependency</th>
-            <th scope="col">Binding</th>
-            <th scope="col">Observed state</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#if data.api.checks.length > 0}
-            {#each data.api.checks as check (check.name)}
-              <tr>
-                <td>
-                  <span class="dependency-name">
-                    <span class="row-marker {check.status}" aria-hidden="true"></span>
-                    {check.name === 'control-d1' ? 'Control database' : 'Primary data shard'}
-                  </span>
-                </td>
-                <td
-                  ><code translate="no">{check.name === 'control-d1' ? 'CONTROL' : 'DATA_00'}</code
-                  ></td
-                >
-                <td>
-                  <span class="table-state {check.status}">
-                    {#if check.status === 'ok'}
-                      <CircleCheck size={15} strokeWidth={2} aria-hidden="true" />
-                    {:else}
-                      <CircleX size={15} strokeWidth={2} aria-hidden="true" />
-                    {/if}
-                    {check.status === 'ok' ? 'Ready' : 'Failed'}
-                  </span>
-                </td>
-              </tr>
-            {/each}
-          {:else}
-            <tr>
-              <td><span class="dependency-name">Storage probes</span></td>
-              <td><code translate="no">API</code></td>
-              <td>
-                <span class="table-state unavailable">
-                  <CircleX size={15} strokeWidth={2} aria-hidden="true" />
-                  Not reported
-                </span>
-              </td>
-            </tr>
-          {/if}
-        </tbody>
-      </table>
+    <div class="card metric">
+      <span class="card-icon sky" aria-hidden="true"><Database size={18} /></span>
+      <div>
+        <span class="metric-label">{t('Storage readiness')}</span>
+        <strong>{readyChecks} / {data.api.checks.length}</strong>
+      </div>
+    </div>
+    <div class="card metric">
+      <span class="card-icon lilac" aria-hidden="true"><Gauge size={18} /></span>
+      <div>
+        <span class="metric-label">{t('Latency')}</span>
+        <strong>{data.api.latencyMs === null ? '–' : data.api.latencyMs + ' ms'}</strong>
+      </div>
     </div>
   </section>
 
-  <section class="section" id="runtime" aria-labelledby="runtime-heading">
-    <div class="section-heading">
-      <div class="heading-icon secondary" aria-hidden="true">
-        <Boxes size={18} strokeWidth={2} />
+  <div class="columns">
+    <section class="card" aria-labelledby="start-heading">
+      <div class="card-header">
+        <div>
+          <h2 id="start-heading">{t('Get started')}</h2>
+          <p>{t('Three steps to comments on your site.')}</p>
+        </div>
       </div>
-      <div>
-        <h2 id="runtime-heading">Runtime boundaries</h2>
-        <p>{data.runtime.environment} worker bindings and isolation</p>
+      <ol class="steps">
+        {#each steps as step, index (step.title)}
+          <li class:done={step.done}>
+            <span class="step-mark" aria-hidden="true">
+              {#if step.done}<CircleCheck size={20} />{:else}<CircleDashed size={20} />{/if}
+            </span>
+            <div>
+              <strong>
+                <span class="sr-only">{step.done ? t('Done') : index + 1 + '.'}</span>
+                {t(step.title)}
+              </strong>
+              <p>{t(step.text)}</p>
+            </div>
+            <a class="btn btn-sm" href={step.href}
+              >{t(step.action)} <ArrowRight size={14} aria-hidden="true" /></a
+            >
+          </li>
+        {/each}
+      </ol>
+    </section>
+
+    <section class="card" aria-labelledby="checks-heading">
+      <div class="card-header">
+        <div>
+          <h2 id="checks-heading">{t('Storage readiness')}</h2>
+          <p>{t('Reported by the API health endpoint')}</p>
+        </div>
       </div>
-    </div>
-
-    <ul class="boundary-list" aria-label="Worker boundaries">
-      <li class="boundary-row">
-        <div class="component-name">
-          <span class="component-icon" aria-hidden="true">
-            <Activity size={16} strokeWidth={2} />
-          </span>
-          <span><strong>Admin worker</strong><small>SSR control surface</small></span>
-        </div>
-        <code translate="no">API</code>
-        <span class="boundary-state active">Active</span>
-      </li>
-      <li class="boundary-row">
-        <div class="component-name">
-          <span class="component-icon" aria-hidden="true">
-            <ServerCog size={16} strokeWidth={2} />
-          </span>
-          <span><strong>API worker</strong><small>Public and internal HTTP</small></span>
-        </div>
-        <code translate="no">CONTROL · DATA_00 · EVENTS_QUEUE</code>
-        <span class="boundary-state {data.api.state}">{stateLabel(data.api.state)}</span>
-      </li>
-      <li class="boundary-row">
-        <div class="component-name">
-          <span class="component-icon" aria-hidden="true">
-            <Boxes size={16} strokeWidth={2} />
-          </span>
-          <span><strong>Jobs worker</strong><small>Queue and scheduled work</small></span>
-        </div>
-        <code translate="no">EVENTS_QUEUE</code>
-        <span class="boundary-state configured">Configured</span>
-      </li>
-      <li class="boundary-row">
-        <div class="component-name">
-          <span class="component-icon" aria-hidden="true">
-            <Database size={16} strokeWidth={2} />
-          </span>
-          <span><strong>Assets worker</strong><small>Object gateway</small></span>
-        </div>
-        <code translate="no">ASSETS_BUCKET</code>
-        <span class="boundary-state isolated">Isolated</span>
-      </li>
-    </ul>
-  </section>
-
-  <footer class="trace-line">
-    <span>Request trace</span>
-    <code translate="no">{data.api.requestId}</code>
-  </footer>
+      {#if data.api.checks.length}
+        <ul class="list">
+          {#each data.api.checks as check (check.name)}
+            <li class="list-row">
+              <div>
+                <strong>{checkLabel(check.name)}</strong>
+                <small><code translate="no">{check.name}</code></small>
+              </div>
+              <span class="status-pill {check.status === 'ok' ? 'ok' : 'failed'}"
+                >{t(check.status === 'ok' ? 'Operational' : 'Degraded')}</span
+              >
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="empty-state">{t('No checks were reported.')}</p>
+      {/if}
+      {#if data.sites.length}
+        <hr class="divider" />
+        <h3 class="mini-heading">{t('Sites')}</h3>
+        <ul class="list">
+          {#each data.sites as site (site.key)}
+            <li class="list-row">
+              <div>
+                <strong>{site.name}</strong>
+                <small><code translate="no">{site.key}</code></small>
+              </div>
+              <span class="pill">{originCount(data.locale, site.origins)}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  </div>
 </div>
 
 <style>
-  .status-page {
-    min-width: 0;
-  }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    border: 0;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .page-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    scroll-margin-top: 24px;
-  }
-
-  .eyebrow {
-    margin-block-end: 7px;
-    color: var(--accent-strong);
-    font-size: 11px;
-    font-weight: 800;
-    text-transform: uppercase;
-  }
-
-  h1,
-  h2,
-  p {
-    margin: 0;
-  }
-
-  h1 {
-    font-size: 32px;
-    font-weight: 780;
-    line-height: 1.18;
-    text-wrap: balance;
-  }
-
-  .page-subtitle {
-    max-width: 52ch;
-    margin-block-start: 7px;
-    color: var(--ink-muted);
-    font-size: 14px;
-    text-wrap: pretty;
-  }
-
-  .header-actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .last-check {
-    text-align: end;
-  }
-
-  .last-check span,
-  .last-check time {
-    display: block;
-  }
-
-  .last-check span {
-    color: var(--ink-muted);
-    font-size: 12px;
-    line-height: 1.35;
-  }
-
-  .last-check time {
-    margin-block-start: 2px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-  }
-
-  .icon-button {
+  .metrics {
     display: grid;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    place-items: center;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: var(--surface);
-    color: var(--accent-strong);
-    box-shadow: var(--shadow-control);
-    cursor: pointer;
-  }
-
-  .icon-button:hover:not(:disabled) {
-    background: var(--surface-hover);
-    box-shadow: var(--shadow-card-hover);
-  }
-
-  .icon-button:disabled {
-    cursor: wait;
-    opacity: 0.65;
-  }
-
-  :global(.spinning) {
-    animation: spin 700ms linear infinite;
-  }
-
-  .status-band {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
-    margin-block-start: 30px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 16px;
   }
 
   .metric {
     display: flex;
-    min-width: 0;
-    min-height: 116px;
     align-items: center;
     gap: 14px;
-    padding: 19px;
-    border: 1px solid color-mix(in oklch, var(--line) 84%, white);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
-  }
-
-  .metric > span:last-child {
-    display: grid;
-    min-width: 0;
-    gap: 5px;
-  }
-
-  .metric-icon {
-    display: grid;
-    width: 42px;
-    height: 42px;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: var(--radius-control);
-  }
-
-  .metric-icon.pink {
-    background: var(--pink-soft);
-    color: var(--pink-strong);
-  }
-
-  .metric-icon.mint {
-    background: var(--mint-soft);
-    color: var(--mint-strong);
-  }
-
-  .metric-icon.sky {
-    background: var(--sky-soft);
-    color: var(--sky-strong);
+    padding: 18px 20px;
   }
 
   .metric-label {
@@ -437,405 +228,95 @@
   }
 
   .metric strong {
-    font-family: var(--font-mono);
-    font-size: 16px;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    line-height: 1.35;
-  }
-
-  .state-value {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 6px;
+    margin-block-start: 2px;
+    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 780;
   }
 
-  .row-marker {
-    flex: 0 0 auto;
-    border-radius: 50%;
-  }
-
-  .operational,
-  .ok {
+  .state.operational {
     color: var(--success);
   }
-
-  .degraded {
+  .state.degraded {
     color: var(--warning);
   }
-
-  .failed,
-  .unavailable {
+  .state.unavailable {
     color: var(--danger);
   }
 
-  .service-notice {
-    --notice-color: var(--warning);
-    display: flex;
-    gap: 12px;
-    margin-block-start: 16px;
-    padding: 16px 18px;
-    border: 1px solid color-mix(in oklch, var(--notice-color) 22%, var(--line));
-    border-inline-start: 4px solid var(--notice-color);
-    border-radius: var(--radius-card);
-    background: color-mix(in oklch, var(--notice-color) 9%, var(--surface));
-    color: var(--ink);
-    box-shadow: var(--shadow-control);
-  }
-
-  .service-notice.unavailable {
-    --notice-color: var(--danger);
-    color: var(--ink);
-  }
-
-  .notice-icon {
+  .columns {
     display: grid;
-    width: 24px;
-    height: 24px;
-    flex: 0 0 auto;
-    place-items: center;
-    color: var(--notice-color);
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
   }
 
-  .service-notice h2 {
-    font-size: 14px;
-    font-weight: 750;
-    line-height: 1.4;
-  }
-
-  .service-notice p {
-    max-width: 68ch;
-    margin-block-start: 3px;
-    color: var(--ink-muted);
-    font-size: 13px;
-    line-height: 1.45;
-    text-wrap: pretty;
-  }
-
-  .section {
-    padding-block-start: 50px;
-    scroll-margin-top: 24px;
-  }
-
-  .section-heading {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    margin-block-end: 17px;
-  }
-
-  .heading-icon {
+  .steps {
     display: grid;
-    width: 40px;
-    height: 40px;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: var(--radius-control);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .heading-icon.secondary {
-    background: var(--lilac-soft);
-    color: var(--lilac-strong);
-  }
-
-  h2 {
-    font-size: 18px;
-    font-weight: 760;
-    line-height: 1.3;
-    text-wrap: balance;
-  }
-
-  .section-heading p {
-    margin-block-start: 2px;
-    color: var(--ink-muted);
-    font-size: 13px;
-    line-height: 1.4;
-    text-wrap: pretty;
-  }
-
-  .table-frame {
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: fixed;
-  }
-
-  th,
-  td {
-    padding: 15px 18px;
-    border-block-end: 1px solid var(--line);
-    text-align: start;
-    vertical-align: middle;
-  }
-
-  th {
-    padding-block: 11px;
-    background: var(--surface-muted);
-    color: var(--ink-muted);
-    font-size: 12px;
-    font-weight: 750;
-    line-height: 1.35;
-  }
-
-  th:first-child {
-    width: 44%;
-  }
-
-  th:last-child,
-  td:last-child {
-    text-align: end;
-  }
-
-  tbody tr:last-child td {
-    border-bottom: 0;
-  }
-
-  .dependency-name {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 14px;
-    font-weight: 680;
-  }
-
-  .row-marker {
-    width: 6px;
-    height: 6px;
-    background: currentColor;
-  }
-
-  code {
-    overflow-wrap: anywhere;
-    color: var(--ink-muted);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .table-state {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-
-  .table-state,
-  .boundary-state {
-    font-size: 12px;
-    font-weight: 650;
-    line-height: 1.35;
-  }
-
-  .table-state.ok {
-    color: var(--success);
-  }
-
-  .table-state.failed {
-    color: var(--danger);
-  }
-
-  .boundary-list {
     margin: 0;
-    padding: 0 18px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
+    padding: 0;
     list-style: none;
   }
 
-  .boundary-row {
+  .steps li {
     display: grid;
-    grid-template-columns: minmax(210px, 1.25fr) minmax(220px, 1fr) 110px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 20px;
-    min-height: 78px;
-    border-block-end: 1px solid var(--line);
+    gap: 14px;
+    padding-block: 14px;
   }
 
-  .boundary-row:last-child {
-    border-block-end: 0;
+  .steps li + li {
+    border-block-start: 1px solid var(--line);
   }
 
-  .component-name {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+  .step-mark {
+    color: var(--ink-subtle);
   }
 
-  .component-icon {
-    display: grid;
-    width: 34px;
-    height: 34px;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 11px;
-    background: var(--sky-soft);
-    color: var(--sky-strong);
-  }
-
-  .component-name strong,
-  .component-name small {
-    display: block;
-  }
-
-  .component-name strong {
-    font-size: 14px;
-    font-weight: 720;
-  }
-
-  .component-name small {
-    margin-block-start: 2px;
-    color: var(--ink-muted);
-    font-size: 12px;
-    line-height: 1.35;
-  }
-
-  .boundary-state {
-    justify-self: end;
-  }
-
-  .boundary-state.active {
+  .done .step-mark {
     color: var(--success);
   }
 
-  .boundary-state.configured {
-    color: var(--sky-strong);
+  .steps strong {
+    font-size: 14px;
   }
 
-  .boundary-state.isolated {
+  .done strong {
     color: var(--ink-muted);
   }
 
-  .trace-line {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-block-start: 38px;
+  .steps p {
+    margin-block-start: 2px;
+    color: var(--ink-muted);
+    font-size: 13px;
+  }
+
+  .mini-heading {
+    margin-block: 14px 2px;
     color: var(--ink-subtle);
-    font-size: 12px;
-    line-height: 1.4;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
   }
 
-  .trace-line code {
-    color: var(--ink-subtle);
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
+  @media (max-width: 64rem) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
-  tbody tr:hover {
-    background: color-mix(in oklch, var(--accent) 3%, var(--surface));
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .icon-button {
-      transition:
-        scale 140ms ease-out,
-        background-color 120ms ease-out,
-        box-shadow 120ms ease-out;
+  @media (max-width: 30rem) {
+    .steps li {
+      grid-template-columns: auto minmax(0, 1fr);
     }
 
-    .icon-button:active:not(:disabled) {
-      scale: 0.96;
-    }
-
-    tbody tr {
-      transition: background-color 100ms ease-out;
-    }
-  }
-
-  @media (forced-colors: active) {
-    .icon-button {
-      border: 1px solid ButtonText;
-    }
-
-    .row-marker {
-      forced-color-adjust: auto;
-    }
-  }
-
-  @media (max-width: 40rem) {
-    .page-header {
-      align-items: flex-start;
-      flex-wrap: wrap;
-      gap: 18px;
-    }
-
-    .header-actions {
-      width: 100%;
-      justify-content: space-between;
-    }
-
-    .last-check {
-      text-align: start;
-    }
-
-    .status-band {
-      grid-template-columns: 1fr;
-      margin-block-start: 28px;
-    }
-
-    .metric {
-      min-height: 94px;
-      padding: 16px;
-    }
-
-    .service-notice {
-      margin-block-start: 12px;
-      padding: 14px 15px;
-    }
-
-    th:nth-child(2),
-    td:nth-child(2) {
-      display: none;
-    }
-
-    th:first-child {
-      width: 64%;
-    }
-
-    .boundary-row {
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 12px;
-      padding-block: 14px;
-    }
-
-    .boundary-row > code {
-      display: none;
-    }
-
-    .trace-line {
-      justify-content: flex-start;
-      flex-wrap: wrap;
-    }
-  }
-
-  @media (max-width: 27rem) {
-    h1 {
-      font-size: 28px;
-    }
-
-    .section {
-      padding-block-start: 40px;
-    }
-
-    th,
-    td {
-      padding-inline: 12px;
+    .steps .btn {
+      grid-column: 2;
+      justify-self: start;
     }
   }
 </style>

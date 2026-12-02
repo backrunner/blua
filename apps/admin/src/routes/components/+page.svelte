@@ -1,493 +1,401 @@
 <script lang="ts">
-  import { Monitor, RadioTower, RotateCcw, Smartphone, Sparkles } from 'lucide-svelte';
-  import { onMount } from 'svelte';
-
-  type PreviewSize = 'desktop' | 'phone';
-  type LoadState = 'loading' | 'ready' | 'error';
-  type DemoMode = 'live' | 'preview';
-
-  let loadState: LoadState = $state('loading');
-  let previewSize: PreviewSize = $state('desktop');
-  let demoMode: DemoMode = $state('live');
-  let mounted = false;
-
-  async function loadEmbed(): Promise<void> {
-    loadState = 'loading';
+  import { onMount, untrack } from 'svelte';
+  import { resolve } from '$app/paths';
+  import { page } from '$app/state';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { translate, type BluaThemeMode } from '@blua/embed';
+  import { calloutsPlugin } from '@blua/embed/plugins/callouts';
+  import { Check, Copy, Monitor, RotateCcw, Smartphone } from 'lucide-svelte';
+  import { embedCode, embedThemeTokens } from '#lib/embed-code.js';
+  import { Field, Input, Segmented, Select, Switch } from '#lib/forms/index.js';
+  import type { PageData } from './$types';
+  let { data }: { data: PageData } = $props();
+  const t = (k: string) => translate(data.locale, k);
+  // The controls start from the URL (?site=) or the first site, then stay user-owned.
+  const initialSite = untrack(() => {
+    const requested = page.url.searchParams.get('site');
+    return data.sites.find((s) => s.key === requested)?.key ?? data.sites[0]?.key ?? '';
+  });
+  let site = $state(initialSite),
+    key = $state('/demo'),
+    live = $state(false),
+    phone = $state(false),
+    failed = $state(false);
+  const selectedSite = $derived(data.sites.find((s) => s.key === site));
+  const canLivePreview = $derived(Boolean(selectedSite?.origins.includes(data.publicOrigin)));
+  $effect(() => {
+    if (live && !canLivePreview) live = false;
+  });
+  let mode = $state<'element' | 'iframe'>('element');
+  let theme = $state<BluaThemeMode>('auto');
+  let buttonColor = $state('');
+  const systemDark = new MediaQuery('(prefers-color-scheme: dark)');
+  // sRGB equivalents of the default primary colors for native color pickers.
+  const defaultButtonColor = $derived(
+    theme === 'dark' || (theme === 'auto' && systemDark.current) ? '#f599a5' : '#e07081',
+  );
+  let cardRadius = $state<number>();
+  const themeTokens = $derived(embedThemeTokens(buttonColor, cardRadius));
+  let callouts = $state(false);
+  let copied = $state('');
+  let source = $state<HTMLElement>();
+  const snippet = $derived(
+    embedCode(
+      mode,
+      {
+        endpoint: data.publicOrigin,
+        siteKey: site,
+        pageKey: key,
+        locale: data.locale,
+        theme,
+        ...(Object.keys(themeTokens).length ? { themeTokens } : {}),
+      },
+      callouts,
+    ),
+  );
+  async function copy() {
+    const value = snippet;
     try {
-      await import('@blua/embed/register');
-      if (mounted) loadState = 'ready';
+      await navigator.clipboard.writeText(value);
+      copied = value;
     } catch {
-      if (mounted) loadState = 'error';
+      // Fall back to selecting the code so the user can copy it manually.
+      if (source) getSelection()?.selectAllChildren(source);
     }
   }
-
+  async function load() {
+    try {
+      await import('@blua/embed/register');
+      failed = false;
+    } catch {
+      failed = true;
+    }
+  }
   onMount(() => {
-    mounted = true;
-    void loadEmbed();
-    return () => {
-      mounted = false;
-    };
+    void load();
   });
+  const themes = [
+    ['auto', 'System'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
+  ] as const;
+  const showLive = $derived(live && canLivePreview && site !== '' && key !== '');
 </script>
 
-<svelte:head>
-  <title>Components | Blua</title>
-  <meta name="description" content="Blua visitor component preview" />
-</svelte:head>
-
-<div class="components-page">
+<svelte:head><title>{t('Components')} | Blua</title></svelte:head>
+<div class="page">
   <header class="page-header">
     <div>
-      <div class="eyebrow">Visitor experience</div>
-      <h1>Components</h1>
-      <p class="page-subtitle">The default conversation surface across Blua sites.</p>
+      <div class="eyebrow">{t('Embed')}</div>
+      <h1>{t('Components')}</h1>
+      <p class="page-subtitle">
+        {t('Style the comment widget, preview it, and copy the code for your site.')}
+      </p>
     </div>
-    <span class="mode-badge" class:live={demoMode === 'live'}>
-      {#if demoMode === 'live'}
-        <RadioTower size={15} strokeWidth={2} aria-hidden="true" />
-        Live demo
-        <small>Local API</small>
-      {:else}
-        <Sparkles size={15} strokeWidth={2} aria-hidden="true" />
-        UI prototype
-        <small>Local state</small>
-      {/if}
-    </span>
   </header>
 
-  <section class="preview-section" aria-labelledby="preview-heading">
-    <header class="preview-toolbar">
-      <div>
-        <span class="section-kicker">Comments</span>
-        <h2 id="preview-heading">{demoMode === 'live' ? 'Live API preview' : 'Local preview'}</h2>
-      </div>
-
-      <div class="toolbar-controls">
-        <div class="segmented" role="group" aria-label="Demo data source">
-          <button
-            class:active={demoMode === 'live'}
-            type="button"
-            aria-pressed={demoMode === 'live'}
-            onclick={() => (demoMode = 'live')}
-          >
-            Live API
-          </button>
-          <button
-            class:active={demoMode === 'preview'}
-            type="button"
-            aria-pressed={demoMode === 'preview'}
-            onclick={() => (demoMode = 'preview')}
-          >
-            Local preview
-          </button>
-        </div>
-
-        <div class="segmented icons" role="group" aria-label="Preview width">
-          <button
-            class:active={previewSize === 'desktop'}
-            type="button"
-            title="Desktop preview"
-            aria-label="Desktop preview"
-            aria-pressed={previewSize === 'desktop'}
-            onclick={() => (previewSize = 'desktop')}
-          >
-            <Monitor size={18} strokeWidth={2} aria-hidden="true" />
-          </button>
-          <button
-            class:active={previewSize === 'phone'}
-            type="button"
-            title="Phone preview"
-            aria-label="Phone preview"
-            aria-pressed={previewSize === 'phone'}
-            onclick={() => (previewSize = 'phone')}
-          >
-            <Smartphone size={18} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <div class="preview-rail">
-      <div class="preview-canvas" class:phone={previewSize === 'phone'}>
-        <article class="article-context">
-          <span>Field notes · 6 min read</span>
-          <h3>Designing calmer conversations</h3>
-          <p>
-            A thoughtful discussion should feel close to the story, with enough rhythm and space for
-            every voice to be easy to follow.
+  <div class="workbench">
+    <aside class="card controls" aria-label={t('Widget settings')}>
+      <section aria-labelledby="content-heading">
+        <h2 class="group-title" id="content-heading">{t('Content')}</h2>
+        {#if data.sites.length}
+          <Field label={t('Site')}>
+            <Select bind:value={site}>
+              {#each data.sites as s (s.key)}<option value={s.key}>{s.name} · {s.key}</option
+                >{/each}
+            </Select>
+          </Field>
+        {:else}
+          <p class="alert info">
+            <span
+              >{t('Add a site to preview real comments and get embed code.')}
+              <a href={resolve('/settings')}>{t('Add site')}</a></span
+            >
           </p>
-        </article>
+        {/if}
+        <Field label={t('Page key')} hint={t('A stable ID for the page, such as its path.')}>
+          <Input bind:value={key} spellcheck="false" autocapitalize="off" />
+        </Field>
+        <Segmented
+          label={t('Preview data')}
+          block
+          bind:value={live}
+          options={[
+            { value: false, label: t('Sample') },
+            { value: true, label: t('Live'), disabled: !canLivePreview },
+          ]}
+        />
+      </section>
 
-        <div class="component-mount">
-          {#if loadState === 'ready'}
-            {#if demoMode === 'live'}
-              <blua-comments
-                endpoint="http://127.0.0.1:8787"
-                site-key="pk_demo"
-                page-key="/demo"
-                page-title="Blua demo"
-                heading="Conversation"
-              ></blua-comments>
-            {:else}
-              <blua-comments preview heading="Conversation"></blua-comments>
-            {/if}
-          {:else if loadState === 'error'}
-            <div class="preview-error" role="alert">
-              <strong>Component preview could not load.</strong>
-              <button type="button" onclick={() => void loadEmbed()}>
-                <RotateCcw size={16} strokeWidth={2} aria-hidden="true" />
-                Retry
-              </button>
-            </div>
-          {:else}
-            <div class="preview-loading" role="status">
-              <span aria-hidden="true"></span>
-              Loading preview
-            </div>
+      <section aria-labelledby="appearance-heading">
+        <h2 class="group-title" id="appearance-heading">{t('Appearance')}</h2>
+        <Segmented
+          label={t('Theme')}
+          block
+          bind:value={theme}
+          options={themes.map(([value, label]) => ({ value, label: t(label) }))}
+        />
+        <div class="style-fields">
+          <Field label={t('Button color')}>
+            <Input
+              type="color"
+              value={buttonColor || defaultButtonColor}
+              oninput={(event) => (buttonColor = event.currentTarget.value)}
+            />
+          </Field>
+          <Field label={t('Card radius (px)')}>
+            <Input
+              class="radius"
+              type="number"
+              min="0"
+              step="any"
+              placeholder="18"
+              bind:value={cardRadius}
+            />
+          </Field>
+          {#if buttonColor || cardRadius !== undefined}
+            <button
+              class="btn btn-ghost reset"
+              type="button"
+              onclick={() => {
+                buttonColor = '';
+                cardRadius = undefined;
+              }}><RotateCcw size={15} aria-hidden="true" />{t('Reset styles')}</button
+            >
           {/if}
         </div>
-      </div>
+        <Switch label={t('Markdown callouts')} bind:checked={callouts} />
+      </section>
+    </aside>
+
+    <div class="stack preview-column">
+      <section class="card preview-card" aria-labelledby="preview-heading">
+        <div class="card-header">
+          <div>
+            <h2 id="preview-heading">{t('Preview')}</h2>
+            <p>
+              {t(
+                showLive
+                  ? 'Live comments — posts here are real.'
+                  : 'Sample comments — nothing is saved.',
+              )}
+            </p>
+          </div>
+          <Segmented
+            label={t('Viewport')}
+            hideLabel
+            bind:value={phone}
+            options={[
+              { value: false, label: t('Desktop'), icon: Monitor },
+              { value: true, label: t('Phone'), icon: Smartphone },
+            ]}
+          />
+        </div>
+        <div class="stage" class:phone>
+          {#if failed}
+            <div class="empty-state">
+              <strong>{t('Comments could not be loaded')}</strong>
+              <button class="btn" onclick={() => void load()}>{t('Try again')}</button>
+            </div>
+          {:else}
+            {#key JSON.stringify([site, key, showLive])}<blua-comments
+                endpoint={data.publicOrigin}
+                site-key={showLive ? site : 'preview'}
+                page-key={key || '/demo'}
+                preview={showLive ? undefined : true}
+                locale={data.locale}
+                {theme}
+                {themeTokens}
+                plugins={callouts ? [calloutsPlugin] : []}
+              ></blua-comments>{/key}
+          {/if}
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="code-heading">
+        <div class="card-header">
+          <div>
+            <h2 id="code-heading">{t('Embed code')}</h2>
+            <p>
+              {t(
+                mode === 'element'
+                  ? 'Paste where the comments should appear. Best for sites you control.'
+                  : 'For CMSs that only accept iframes. Register the parent origin first.',
+              )}
+            </p>
+          </div>
+          <Segmented
+            label={t('Integration')}
+            hideLabel
+            bind:value={mode}
+            options={[
+              { value: 'element', label: 'Web Component' },
+              { value: 'iframe', label: 'iframe' },
+            ]}
+          />
+        </div>
+        {#if site}
+          <div class="code-frame">
+            <pre bind:this={source} aria-label={t('HTML code')}><code translate="no">{snippet}</code
+              ></pre>
+            <button class="btn btn-primary copy" type="button" onclick={copy}>
+              {#if copied === snippet}<Check size={16} aria-hidden="true" />{t(
+                  'Copied',
+                )}{:else}<Copy size={16} aria-hidden="true" />{t('Copy code')}{/if}
+            </button>
+          </div>
+          <span class="sr-only" role="status">{copied === snippet ? t('Copied') : ''}</span>
+        {:else}
+          <p class="empty-state">{t('Add a site to preview real comments and get embed code.')}</p>
+        {/if}
+      </section>
     </div>
-  </section>
+  </div>
 </div>
 
 <style>
-  .components-page {
+  .workbench {
+    display: grid;
+    grid-template-columns: 320px minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+  }
+
+  .controls {
+    position: sticky;
+    inset-block-start: 24px;
+    display: grid;
+    /* Never taller than the window, so every control stays reachable while
+       the long preview scrolls. */
+    max-height: calc(100vh - 48px);
+    max-height: calc(100dvh - 48px);
+    gap: 22px;
+    padding: 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .controls > section {
+    display: grid;
     min-width: 0;
+    gap: 14px;
   }
 
-  h1,
-  h2,
-  h3,
-  p {
-    margin: 0;
+  .controls > section + section {
+    padding-block-start: 20px;
+    border-block-start: 1px solid var(--line);
   }
 
-  .page-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-  }
-
-  .eyebrow,
-  .section-kicker {
-    color: var(--accent-strong);
+  .controls .group-title {
+    color: var(--ink-subtle);
     font-size: 11px;
     font-weight: 800;
     text-transform: uppercase;
   }
 
-  .eyebrow {
-    margin-block-end: 7px;
-  }
-
-  h1 {
-    font-size: 32px;
-    font-weight: 780;
-    line-height: 1.18;
-    text-wrap: balance;
-  }
-
-  .page-subtitle {
-    max-width: 52ch;
-    margin-block-start: 7px;
-    color: var(--ink-muted);
-    font-size: 14px;
-    text-wrap: pretty;
-  }
-
-  .mode-badge {
-    display: inline-flex;
-    min-height: 44px;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 7px;
-    padding: 7px 8px 7px 13px;
-    border: 1px solid color-mix(in oklch, var(--accent) 18%, var(--line));
-    border-radius: var(--radius-control);
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-    font-size: 12px;
-    font-weight: 750;
-    box-shadow: var(--shadow-control);
-  }
-
-  .mode-badge.live {
-    border-color: color-mix(in oklch, var(--mint-strong) 22%, var(--line));
-    background: var(--mint-soft);
-    color: var(--mint-strong);
-  }
-
-  .mode-badge small {
-    padding: 5px 8px;
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--ink-muted);
-    font-size: 10px;
-    font-weight: 750;
-  }
-
-  .preview-section {
-    padding-block-start: 40px;
-  }
-
-  .preview-toolbar {
+  .style-fields {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    align-items: flex-end;
     flex-wrap: wrap;
-    gap: 16px;
-    margin-block-end: 16px;
-  }
-
-  h2 {
-    margin-block-start: 3px;
-    font-size: 18px;
-    font-weight: 760;
-    line-height: 1.3;
-  }
-
-  .toolbar-controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .segmented {
-    display: flex;
-    gap: 3px;
-    padding: 3px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-control);
-    background: var(--surface);
-    box-shadow: var(--shadow-control);
-  }
-
-  .segmented button {
-    display: inline-flex;
-    min-width: 44px;
-    min-height: 44px;
-    align-items: center;
-    justify-content: center;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--ink-muted);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 750;
-  }
-
-  .segmented.icons button {
-    padding: 0;
-  }
-
-  .segmented button:hover {
-    background: var(--surface-hover);
-    color: var(--ink);
-  }
-
-  .segmented button.active {
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-  }
-
-  .preview-rail {
-    display: grid;
-    min-width: 0;
-    min-height: 720px;
-    justify-items: center;
-    padding: 34px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-card);
-    background: color-mix(in oklch, var(--surface-muted) 68%, var(--surface));
-    box-shadow: var(--shadow-card);
-  }
-
-  .preview-canvas {
-    width: min(100%, 850px);
-    min-width: 0;
-    padding: 42px;
-    border: 1px solid color-mix(in oklch, var(--line) 85%, transparent);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
-  }
-
-  .preview-canvas.phone {
-    width: min(100%, 390px);
-    padding: 22px 16px;
-  }
-
-  .article-context {
-    max-width: 680px;
-    margin: 0 auto 36px;
-  }
-
-  .article-context > span {
-    color: var(--accent-strong);
-    font-size: 11px;
-    font-weight: 750;
-  }
-
-  .article-context h3 {
-    margin-block-start: 8px;
-    font-size: 25px;
-    font-weight: 780;
-    line-height: 1.25;
-    text-wrap: balance;
-  }
-
-  .article-context p {
-    margin-block-start: 10px;
-    color: var(--ink-muted);
-    font-size: 14px;
-    line-height: 1.65;
-    text-wrap: pretty;
-  }
-
-  .phone .article-context {
-    margin-block-end: 26px;
-  }
-
-  .phone .article-context h3 {
-    font-size: 22px;
-  }
-
-  .component-mount {
-    min-width: 0;
-  }
-
-  blua-comments {
-    width: 100%;
-  }
-
-  .preview-loading,
-  .preview-error {
-    display: grid;
-    min-height: 260px;
-    place-content: center;
-    justify-items: center;
     gap: 12px;
+  }
+
+  .style-fields :global(.radius) {
+    width: 96px;
+  }
+
+  .reset {
+    padding-inline: 8px;
+  }
+
+  .preview-column {
+    min-width: 0;
+  }
+
+  .preview-card {
+    padding-block-end: 22px;
+  }
+
+  .stage {
+    min-width: 0;
+    padding: 20px;
     border: 1px dashed var(--line-strong);
     border-radius: var(--radius-card);
-    color: var(--ink-muted);
-    font-size: 13px;
-    text-align: center;
+    background:
+      radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0) 0 0 / 16px 16px,
+      var(--canvas);
   }
 
-  .preview-loading span {
-    width: 24px;
-    height: 24px;
-    border: 3px solid var(--accent-soft);
-    border-block-start-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 700ms linear infinite;
+  .stage.phone {
+    padding-inline: max(20px, calc((100% - 390px) / 2));
   }
 
-  .preview-error strong {
-    color: var(--ink);
-    font-size: 14px;
+  .code-frame {
+    position: relative;
+    min-width: 0;
   }
 
-  .preview-error button {
-    display: inline-flex;
-    min-height: 44px;
-    align-items: center;
-    gap: 8px;
-    padding-inline: 14px;
-    border: 0;
+  pre {
+    max-height: 340px;
+    margin: 0;
+    overflow: auto;
+    padding: 16px 18px;
+    padding-block-end: 60px;
+    border: 1px solid var(--line);
     border-radius: var(--radius-control);
-    background: var(--accent);
-    color: white;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 750;
+    background: var(--surface-muted);
+    font-size: 12.5px;
+    line-height: 1.6;
   }
 
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
+  pre code {
+    padding: 0;
+    background: none;
+    white-space: pre;
+  }
+
+  .copy {
+    position: absolute;
+    inset-block-end: 12px;
+    inset-inline-end: 12px;
+  }
+
+  @media (max-width: 64rem) {
+    .workbench {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Above the preview, the two groups sit side by side when there is room. */
+    .controls {
+      position: static;
+      max-height: none;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+      align-items: start;
+      gap: 22px 32px;
+      overflow: visible;
+    }
+
+    .controls > section + section {
+      padding-block-start: 0;
+      border-block-start: 0;
     }
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .segmented button,
-    .preview-error button {
-      transition:
-        background-color 140ms ease-out,
-        color 140ms ease-out,
-        scale 140ms ease-out;
+  @media (max-width: 40rem) {
+    .preview-card {
+      padding-inline: 12px;
     }
 
-    .segmented button:active,
-    .preview-error button:active {
-      scale: 0.96;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .preview-loading span {
-      animation: none;
-      border-color: var(--accent);
-    }
-  }
-
-  @media (max-width: 44rem) {
-    .page-header {
-      align-items: flex-start;
-      flex-direction: column;
-      gap: 16px;
+    .preview-card .card-header {
+      padding-inline: 6px;
     }
 
-    .mode-badge {
-      align-self: flex-start;
-    }
-
-    .preview-section {
-      padding-block-start: 34px;
-    }
-
-    .preview-rail {
-      min-height: 0;
+    .stage,
+    .stage.phone {
       padding: 0;
       border: 0;
-      border-radius: 0;
-      background: transparent;
-      box-shadow: none;
-    }
-
-    .preview-canvas,
-    .preview-canvas.phone {
-      width: 100%;
-      padding: 24px 0 0;
-      border: 0;
-      border-radius: 0;
-      background: transparent;
-      box-shadow: none;
-    }
-  }
-
-  @media (max-width: 27rem) {
-    h1 {
-      font-size: 28px;
-    }
-
-    .preview-toolbar {
-      align-items: flex-end;
-    }
-
-    .preview-canvas,
-    .preview-canvas.phone {
-      padding-block-start: 20px;
-    }
-
-    .article-context {
-      padding-inline: 4px;
+      background: none;
     }
   }
 </style>

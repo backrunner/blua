@@ -18,6 +18,8 @@ export default tseslint.config(
   {
     ignores: [
       '.agents/**',
+      'apps/api-worker/public/embed.js',
+      'apps/api-worker/public/embed/**',
       '**/.svelte-kit/**',
       '**/.turbo/**',
       '**/.wrangler/**',
@@ -67,6 +69,7 @@ export default tseslint.config(
   {
     files: ['**/*.svelte'],
     languageOptions: {
+      globals: globals.browser,
       parserOptions: {
         parser: tseslint.parser,
       },

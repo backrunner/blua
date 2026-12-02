@@ -11,3 +11,5 @@ node_modules
 openapi/openapi.json
 pnpm-lock.yaml
 worker-configuration.d.ts
+apps/api-worker/public/embed.js
+apps/api-worker/public/embed/

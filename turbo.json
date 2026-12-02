@@ -6,6 +6,23 @@
       "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
       "outputs": ["dist/**", "build/**", ".svelte-kit/**", "openapi/openapi.json"]
     },
+    "@blua/admin#build": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "env": ["BLUA_TARGET", "BLUA_API_ORIGIN"],
+      "outputs": [".svelte-kit/**"]
+    },
+    "@blua/docs#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../admin/static/brand/**",
+        "../admin/static/favicon.svg",
+        "../api-worker/openapi/openapi.json"
+      ],
+      "env": ["BLUA_DOCS_URL"],
+      "outputs": ["build/**", ".svelte-kit/**"]
+    },
     "dev": {
       "cache": false,
       "persistent": true

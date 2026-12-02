@@ -1,8 +1,11 @@
+import { APP_VERSION, ENVIRONMENT } from '$app/env/private';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = ({ platform }) => ({
+export const load: LayoutServerLoad = ({ locals, url }) => ({
+  locale: locals.locale,
+  publicOrigin: url.origin,
   runtime: {
-    environment: platform?.env.ENVIRONMENT ?? 'local',
-    version: platform?.env.APP_VERSION ?? '0.0.0',
+    environment: ENVIRONMENT ?? 'local',
+    version: APP_VERSION ?? '0.0.0',
   },
 });

@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
-    "dev": "vite dev --host 127.0.0.1 --port 5173",
+    "build": "pnpm --filter @blua/embed bundle && vite build",
+    "dev": "pnpm --filter @blua/embed bundle && vite dev --host 127.0.0.1 --port 5173",
     "dev:worker": "pnpm build && wrangler dev --port 5173",
-    "lint": "eslint src vite.config.ts svelte.config.js",
+    "lint": "eslint src vite.config.ts",
     "test": "vitest run",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "types": "wrangler types worker-configuration.d.ts --config wrangler.types.jsonc --include-runtime false",
@@ -20,10 +20,14 @@
     "lucide-svelte": "1.0.1"
   },
   "devDependencies": {
-    "@sveltejs/adapter-cloudflare": "7.2.9",
-    "@sveltejs/kit": "2.70.2",
-    "@sveltejs/vite-plugin-svelte": "7.2.0",
-    "svelte": "5.56.8",
-    "vite": "8.2.0"
+    "@sveltejs/adapter-cloudflare": "8.0.4",
+    "@sveltejs/adapter-node": "6.0.6",
+    "@sveltejs/kit": "3.3.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "svelte": "5.59.2",
+    "vite": "8.4.0"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
   }
 }

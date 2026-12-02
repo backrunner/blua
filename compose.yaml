@@ -1,0 +1,21 @@
+services:
+  blua:
+    build: .
+    ports:
+      - '127.0.0.1:${PORT:-8080}:8080'
+    environment:
+      PORT: 8080
+      BLUA_TARGET: node
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public origin}
+      ORIGIN: ${PUBLIC_ORIGIN}
+      CURSOR_SECRET: ${CURSOR_SECRET:?Set the cursor secret}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set the authentication secret}
+      ADMIN_USER_ID: ${ADMIN_USER_ID:?Set the owner ID}
+      BACKUP_KEY: ${BACKUP_KEY:-}
+      MAINTENANCE_MODE: ${MAINTENANCE_MODE:-0}
+    env_file: ${BLUA_ENV_FILE:-.env}
+    volumes:
+      - blua-data:/var/lib/blua
+    restart: unless-stopped
+volumes:
+  blua-data:

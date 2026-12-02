@@ -14,3 +14,7 @@ coverage
 dist
 node_modules
 *.log
+.blua
+*.backup
+apps/api-worker/public/embed.js
+apps/api-worker/public/embed/

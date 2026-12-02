@@ -1,97 +1,170 @@
 <script lang="ts">
-  import { resolve } from '$app/paths';
+  import { translate } from '@blua/embed';
+  import { asset, resolve } from '$app/paths';
+  import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import {
+    CircleUser,
     Gauge,
-    MessageCircleHeart,
+    Globe,
+    Languages,
+    Menu,
     MessagesSquare,
     PanelsTopLeft,
     RadioTower,
+    X,
   } from 'lucide-svelte';
   import type { Snippet } from 'svelte';
+  import { Select } from '#lib/forms/index.js';
   import '../app.css';
   import type { LayoutData } from './$types';
 
   let { children, data }: { children: Snippet; data: LayoutData } = $props();
 
-  const overviewHref = resolve('/');
-  const componentsHref = resolve('/components');
-  const commentsHref = resolve('/comments');
-  const isOverview = $derived(page.url.pathname === overviewHref);
-  const isComponents = $derived(page.url.pathname.startsWith(componentsHref));
-  const isComments = $derived(page.url.pathname.startsWith(commentsHref));
+  const t = (key: string) => translate(data.locale, key);
+  function changeLocale(e: Event) {
+    const u = new URL(location.href);
+    u.searchParams.set('lang', (e.currentTarget as HTMLSelectElement).value);
+    location.assign(u);
+  }
+  const accountHref = resolve('/account');
+  const links = [
+    { href: resolve('/'), label: 'Overview', icon: Gauge, exact: true },
+    { href: resolve('/components'), label: 'Components', icon: PanelsTopLeft, exact: false },
+    { href: resolve('/comments'), label: 'Comments', icon: MessagesSquare, exact: false },
+    { href: resolve('/settings'), label: 'Sites', icon: Globe, exact: false },
+  ];
+  const path = $derived(page.url.pathname);
+  const isActive = (href: string, exact: boolean) =>
+    exact ? path === href : path === href || path.startsWith(href + '/');
+  const user = $derived(
+    (page.data as { user?: { admin?: boolean } | null }).user as
+      { admin?: boolean } | null | undefined,
+  );
+  // Signed-out visitors, non-admin users and the embed's connect popup get a
+  // focused page without the operator navigation.
+  const bare = $derived(
+    path === accountHref && (!user?.admin || page.url.searchParams.has('site')),
+  );
+  let menuOpen = $state(false);
+  let menuButton = $state<HTMLButtonElement>();
+  function closeMenuOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !menuOpen) return;
+    menuOpen = false;
+    menuButton?.focus();
+  }
+  afterNavigate(() => {
+    menuOpen = false;
+  });
 </script>
 
-<div class="shell">
-  <a class="skip-link" href="#main-content">Skip to content</a>
+{#snippet brand()}
+  <a class="brand" href={bare ? accountHref : resolve('/')} aria-label="Blua">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset={asset('brand/blua-on-dark.svg')} />
+      <img src={asset('brand/blua.svg')} alt="" width="102" height="32" />
+    </picture>
+    {#if !bare}<small>{t('Admin')}</small>{/if}
+  </a>
+{/snippet}
 
-  <aside class="sidebar">
-    <a class="brand" href={overviewHref} aria-label="Blua admin home">
-      <span class="brand-mark" aria-hidden="true">
-        <MessageCircleHeart size={21} strokeWidth={2.2} />
-      </span>
-      <span class="brand-copy">
-        <strong translate="no">Blua</strong>
-        <small>Admin</small>
-      </span>
-    </a>
+{#snippet localeSelect()}
+  <div class="locale">
+    <Select icon={Languages} aria-label={t('Language')} value={data.locale} onchange={changeLocale}>
+      <option value="en">English</option>
+      <option value="zh">简体中文</option>
+      <option value="ja">日本語</option>
+    </Select>
+  </div>
+{/snippet}
 
-    <nav aria-label="Admin sections">
-      <span class="nav-label">Workspace</span>
-      <a
-        class:active={isOverview}
-        href={overviewHref}
-        aria-current={isOverview ? 'page' : undefined}
-      >
-        <Gauge size={18} strokeWidth={2} aria-hidden="true" />
-        Overview
-      </a>
-      <a
-        class:active={isComponents}
-        href={componentsHref}
-        aria-current={isComponents ? 'page' : undefined}
-      >
-        <PanelsTopLeft size={18} strokeWidth={2} aria-hidden="true" />
-        Components
-      </a>
-      <a
-        class:active={isComments}
-        href={commentsHref}
-        aria-current={isComments ? 'page' : undefined}
-      >
-        <MessagesSquare size={18} strokeWidth={2} aria-hidden="true" />
-        Comments
-      </a>
-    </nav>
+<a class="skip-link" href="#main-content">{t('Skip to content')}</a>
 
-    <div class="sidebar-runtime">
-      <span class="runtime-icon" aria-hidden="true">
-        <RadioTower size={17} strokeWidth={2} />
-      </span>
-      <div>
-        <span>{data.runtime.environment}</span>
-        <small>v{data.runtime.version}</small>
-      </div>
-    </div>
-  </aside>
+<svelte:window onkeydown={closeMenuOnEscape} />
 
-  <main id="main-content">
-    <div class="workspace">
+{#if bare}
+  <div class="auth-shell">
+    <header class="auth-header">
+      {@render brand()}
+      {@render localeSelect()}
+    </header>
+    <main id="main-content" class="auth-main">
       {@render children()}
-    </div>
-  </main>
-</div>
+    </main>
+  </div>
+{:else}
+  <div class="shell" class:menu-open={menuOpen}>
+    <aside class="sidebar">
+      <div class="sidebar-inner">
+        <div class="sidebar-top">
+          {@render brand()}
+          <button
+            class="menu-button"
+            type="button"
+            aria-expanded={menuOpen}
+            aria-controls="admin-nav"
+            aria-label={t(menuOpen ? 'Close menu' : 'Open menu')}
+            bind:this={menuButton}
+            onclick={() => (menuOpen = !menuOpen)}
+          >
+            {#if menuOpen}<X size={20} aria-hidden="true" />{:else}<Menu
+                size={20}
+                aria-hidden="true"
+              />{/if}
+          </button>
+        </div>
+
+        <div class="sidebar-body" id="admin-nav">
+          <nav aria-label={t('Admin')}>
+            <span class="nav-label">{t('Workspace')}</span>
+            {#each links as link (link.href)}
+              {@const active = isActive(link.href, link.exact)}
+              <a class:active href={link.href} aria-current={active ? 'page' : undefined}>
+                <link.icon size={18} strokeWidth={2} aria-hidden="true" />
+                {t(link.label)}
+              </a>
+            {/each}
+            <span class="nav-label">{t('Account')}</span>
+            <a
+              class:active={path === accountHref}
+              href={accountHref}
+              aria-current={path === accountHref ? 'page' : undefined}
+            >
+              <CircleUser size={18} strokeWidth={2} aria-hidden="true" />
+              {t('Account settings')}
+            </a>
+          </nav>
+
+          <div class="sidebar-footer">
+            {@render localeSelect()}
+            <div class="sidebar-runtime">
+              <span class="runtime-icon" aria-hidden="true">
+                <RadioTower size={16} strokeWidth={2} />
+              </span>
+              <div>
+                <span>{data.runtime.environment}</span>
+                <small>v{data.runtime.version}</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main-content">
+      <div class="workspace">
+        {@render children()}
+      </div>
+    </main>
+  </div>
+{/if}
 
 <style>
-  .shell {
-    min-height: 100vh;
-  }
-
   .skip-link {
     position: fixed;
     inset-block-start: 12px;
     inset-inline-start: 12px;
-    z-index: 20;
+    z-index: 60;
     min-height: 44px;
     padding: 11px 15px;
     border-radius: var(--radius-control);
@@ -108,69 +181,85 @@
     transform: translateY(0);
   }
 
+  /* The sidebar is a full-height grid column (so its surface always reaches
+     the bottom of the page); its contents stick to the viewport and scroll on
+     their own when the window is too short for the nav and footer. */
+  .shell {
+    display: grid;
+    min-height: 100vh;
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+
   .sidebar {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-start: 0;
-    z-index: 5;
-    display: flex;
-    width: 248px;
-    flex-direction: column;
-    padding: 26px 20px 20px;
+    position: relative;
+    z-index: 20;
+    min-width: 0;
     border-inline-end: 1px solid var(--line);
     background: color-mix(in oklch, var(--surface) 88%, var(--accent-soft));
-    color: var(--ink);
     box-shadow: 8px 0 28px oklch(0.4 0.03 40 / 0.06);
+  }
+
+  .sidebar-inner {
+    position: sticky;
+    inset-block-start: 0;
+    display: flex;
+    height: 100vh;
+    height: 100dvh;
+    flex-direction: column;
+    padding: 24px 18px 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .sidebar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
 
   .brand {
     display: flex;
-    min-height: 48px;
+    min-height: 44px;
     align-items: center;
     gap: 12px;
     color: inherit;
     text-decoration: none;
   }
 
-  .brand-mark {
-    display: grid;
-    width: 44px;
-    height: 44px;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 14px;
-    background: var(--accent);
-    color: white;
-    box-shadow: 0 7px 18px color-mix(in oklch, var(--accent) 28%, transparent);
-  }
-
-  .brand-copy strong,
-  .brand-copy small {
+  .brand img {
     display: block;
   }
 
-  .brand-copy strong {
-    font-size: 18px;
-    font-weight: 800;
-    line-height: 1.1;
-  }
-
-  .brand-copy small {
-    margin-block-start: 4px;
+  .brand small {
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--line-strong);
     color: var(--ink-muted);
     font-size: 11px;
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.5;
+  }
+
+  .menu-button {
+    display: none;
+  }
+
+  .sidebar-body {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
   }
 
   nav {
     display: grid;
-    gap: 5px;
-    margin-block-start: 42px;
+    gap: 4px;
+    margin-block-start: 34px;
   }
 
   .nav-label {
-    margin-block-end: 7px;
+    margin-block: 10px 6px;
     padding-inline: 12px;
     color: var(--ink-subtle);
     font-size: 10px;
@@ -178,9 +267,13 @@
     text-transform: uppercase;
   }
 
+  .nav-label:first-child {
+    margin-block-start: 0;
+  }
+
   nav a {
     display: flex;
-    min-height: 46px;
+    min-height: 44px;
     align-items: center;
     gap: 11px;
     padding-inline: 13px;
@@ -202,25 +295,30 @@
     box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 14%, transparent);
   }
 
+  .sidebar-footer {
+    display: grid;
+    gap: 10px;
+    margin-block-start: auto;
+    padding-block-start: 20px;
+  }
+
   .sidebar-runtime {
     display: flex;
     align-items: center;
     gap: 11px;
-    margin-block-start: auto;
-    padding: 13px;
+    padding: 11px;
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--surface);
-    box-shadow: var(--shadow-control);
   }
 
   .runtime-icon {
     display: grid;
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     flex: 0 0 auto;
     place-items: center;
-    border-radius: 11px;
+    border-radius: 10px;
     background: var(--pink-soft);
     color: var(--pink-strong);
   }
@@ -244,14 +342,48 @@
   }
 
   main {
+    min-width: 0;
     min-height: 100vh;
-    margin-inline-start: 248px;
   }
 
   .workspace {
     width: min(100%, 1180px);
     margin: 0 auto;
-    padding: 42px 48px 64px;
+    padding: 40px 48px 72px;
+  }
+
+  /* Focused layout for sign-in and the embed's connect popup */
+  .auth-shell {
+    display: flex;
+    min-height: 100vh;
+    flex-direction: column;
+    background:
+      radial-gradient(60rem 30rem at 50% -10%, var(--accent-soft), transparent 70%), var(--canvas);
+  }
+
+  .auth-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 24px;
+  }
+
+  /* Size to the longest language name (e.g. 简体中文) instead of truncating. */
+  .auth-header .locale {
+    width: max-content;
+    max-width: 60vw;
+  }
+
+  .auth-main {
+    display: grid;
+    flex: 1;
+    /* Centre the card in the viewport; the bottom padding offsets the header
+       so it sits optically centred. 'safe' keeps tall pages (the signed-in
+       account page) top-aligned instead of clipping their start. */
+    align-content: safe center;
+    justify-items: center;
+    padding: 24px 20px 104px;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -265,83 +397,77 @@
   }
 
   @media (max-width: 56rem) {
-    .sidebar {
-      position: relative;
-      inset: auto;
-      width: 100%;
-      min-height: auto;
-      padding: 16px 20px 13px;
-      border-block-end: 1px solid var(--line);
-      border-inline-end: 0;
-      box-shadow: 0 8px 24px oklch(0.4 0.03 40 / 0.05);
+    .shell {
+      display: block;
     }
 
-    .brand-mark {
-      width: 40px;
-      height: 40px;
-      border-radius: 13px;
+    .sidebar-inner {
+      position: static;
+      height: auto;
+      padding: 0;
+      overflow: visible;
+    }
+
+    .sidebar {
+      position: sticky;
+      inset-block: 0 auto;
+      width: 100%;
+      padding: 10px 16px;
+      border-block-end: 1px solid var(--line);
+      border-inline-end: 0;
+      background: color-mix(in oklch, var(--surface) 94%, var(--accent-soft));
+      box-shadow: 0 6px 20px oklch(0.4 0.03 40 / 0.05);
+    }
+
+    .menu-button {
+      display: grid;
+      width: 44px;
+      height: 44px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    .sidebar-body {
+      display: none;
+      max-height: calc(100vh - 66px);
+      overflow-y: auto;
+      padding-block: 8px 6px;
+    }
+
+    .menu-open .sidebar-body {
+      display: flex;
     }
 
     nav {
-      display: flex;
-      gap: 5px;
-      margin-block-start: 13px;
-      overflow-x: auto;
-      overscroll-behavior-inline: contain;
-      scrollbar-width: none;
+      margin-block-start: 8px;
     }
 
-    .nav-label {
-      display: none;
-    }
-
-    nav a {
-      min-width: max-content;
-      min-height: 44px;
+    .sidebar-footer {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding-block-start: 14px;
     }
 
     .sidebar-runtime {
-      position: absolute;
-      inset-block-start: 17px;
-      inset-inline-end: 20px;
-      margin: 0;
-      padding: 5px 10px 5px 6px;
-      border-radius: 12px;
-      box-shadow: none;
-    }
-
-    .runtime-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-    }
-
-    main {
-      margin-inline-start: 0;
+      padding: 4px 10px 4px 4px;
     }
 
     .workspace {
-      padding: 34px 24px 52px;
+      padding: 28px 20px 56px;
     }
   }
 
   @media (max-width: 27rem) {
-    .sidebar {
-      padding-inline: 16px;
-    }
-
-    .sidebar-runtime {
-      display: none;
-    }
-
-    nav a {
-      gap: 8px;
-      padding-inline: 11px;
-      font-size: 13px;
-    }
-
     .workspace {
-      padding: 28px 16px 44px;
+      padding: 22px 16px 48px;
+    }
+
+    .auth-header {
+      padding: 16px;
     }
   }
 </style>

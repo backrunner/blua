@@ -1,25 +1,60 @@
 <script lang="ts">
+  import { translate } from '@blua/embed';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { ArrowLeft, CloudRainWind } from 'lucide-svelte';
+  import { ArrowLeft, CloudRainWind, RotateCcw, SearchX, ShieldAlert } from 'lucide-svelte';
+  const t = (k: string) => translate(page.data.locale ?? 'en', k);
+  const kind = $derived(
+    page.status === 404 ? 'missing' : page.status === 403 ? 'forbidden' : 'failed',
+  );
+  const title = $derived(
+    kind === 'missing'
+      ? t('Page not found')
+      : kind === 'forbidden'
+        ? t('You don’t have access to this page')
+        : t('Something went wrong'),
+  );
+  const detail = $derived(
+    kind === 'missing'
+      ? t('The page you’re looking for doesn’t exist or has moved.')
+      : kind === 'forbidden'
+        ? t('Sign in with an account that can open it.')
+        : t('The server could not complete the request. Try again in a moment.'),
+  );
 </script>
 
 <svelte:head>
-  <title>Error {page.status} | Blua</title>
+  <title>{title} · {page.status} | Blua</title>
 </svelte:head>
 
-<main class="error-page">
+<!-- Rendered inside the layout's <main>, so this is a plain container. -->
+<div class="error-page">
   <div class="error-mark" aria-hidden="true">
-    <CloudRainWind size={22} strokeWidth={2} />
+    {#if kind === 'missing'}<SearchX
+        size={22}
+        strokeWidth={2}
+      />{:else if kind === 'forbidden'}<ShieldAlert
+        size={22}
+        strokeWidth={2}
+      />{:else}<CloudRainWind size={22} strokeWidth={2} />{/if}
   </div>
-  <p class="error-code">Error {page.status}</p>
-  <h1>{page.error?.message ?? 'Request failed'}</h1>
-  <p class="error-copy">The requested view could not be loaded.</p>
-  <a href={resolve('/')}>
-    <ArrowLeft size={17} strokeWidth={2} aria-hidden="true" />
-    Return to system status
-  </a>
-</main>
+  <p class="error-code">{t('Error')} {page.status}</p>
+  <h1>{title}</h1>
+  <p class="error-detail">{detail}</p>
+
+  <div class="error-actions">
+    {#if kind === 'failed'}
+      <button class="btn" type="button" onclick={() => location.reload()}>
+        <RotateCcw size={16} aria-hidden="true" />
+        {t('Try again')}
+      </button>
+    {/if}
+    <a class="btn btn-primary" href={resolve('/')}>
+      <ArrowLeft size={17} strokeWidth={2} aria-hidden="true" />
+      {t('Return home')}
+    </a>
+  </div>
+</div>
 
 <style>
   .error-page {
@@ -52,6 +87,22 @@
     font-weight: 750;
   }
 
+  .error-detail {
+    max-width: 44ch;
+    margin: 8px 0 0;
+    color: var(--ink-muted);
+    font-size: 15px;
+    text-wrap: pretty;
+  }
+
+  .error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-block-start: 22px;
+  }
+
   h1 {
     max-width: 24ch;
     margin: 8px 0 0;
@@ -60,46 +111,6 @@
     line-height: 1.2;
     overflow-wrap: break-word;
     text-wrap: balance;
-  }
-
-  .error-copy {
-    max-width: 50ch;
-    margin: 10px 0 24px;
-    color: var(--ink-muted);
-    font-size: 15px;
-    text-wrap: pretty;
-  }
-
-  a {
-    display: inline-flex;
-    min-height: 44px;
-    align-items: center;
-    gap: 8px;
-    padding-inline: 16px;
-    border-radius: var(--radius-control);
-    background: var(--accent);
-    color: white;
-    font-size: 14px;
-    font-weight: 750;
-    text-decoration: none;
-    box-shadow: 0 5px 14px color-mix(in oklch, var(--accent) 24%, transparent);
-  }
-
-  a:hover {
-    background: var(--accent-hover);
-    color: white;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    a {
-      transition:
-        background-color 140ms ease-out,
-        scale 140ms ease-out;
-    }
-
-    a:active {
-      scale: 0.96;
-    }
   }
 
   @media (max-width: 56rem) {

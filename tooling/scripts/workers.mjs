@@ -45,7 +45,7 @@ for (const worker of selected) {
         '--config',
         config,
         '--outdir',
-        `apps/${worker}/dist`,
+        resolve(`apps/${worker}/dist`),
       ],
       { stdio: 'inherit' },
     );
