@@ -1,7 +1,12 @@
 import { formatRelativeTime } from '../src/index.js';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 describe('formatRelativeTime', () => {
+  beforeAll(() => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 1));
+    return () => clock.mockRestore();
+  });
+
   it('formats seconds-old timestamps as just now / seconds ago', () => {
     const iso = new Date(Date.now() - 10_000).toISOString();
 
@@ -26,9 +31,9 @@ describe('formatRelativeTime', () => {
     );
   });
 
-  it('formats future timestamps', () => {
-    expect(formatRelativeTime(new Date(Date.now() + 3_600_000).toISOString(), 'en')).toMatch(
-      /hour/,
+  it('formats a timestamp exactly one hour in the future', () => {
+    expect(formatRelativeTime(new Date(Date.now() + 3_600_000).toISOString(), 'en')).toBe(
+      'in 1 hour',
     );
   });
 
