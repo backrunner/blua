@@ -22,7 +22,17 @@ export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null 
     return null;
   }
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const padding = (4 - (base64.length % 4)) % 4;
+  const last = BASE64_ALPHABET.indexOf(base64.charAt(base64.length - 1));
+  // A final group needs at least two characters, with zero bits beyond the last byte.
+  if (
+    padding === 3 ||
+    (padding === 2 && (last & 0b1111) !== 0) ||
+    (padding === 1 && (last & 0b11) !== 0)
+  ) {
+    return null;
+  }
+  const padded = base64 + '='.repeat(padding);
   const bytes: number[] = [];
   for (let index = 0; index < padded.length; index += 4) {
     const chunk = padded.slice(index, index + 4);
