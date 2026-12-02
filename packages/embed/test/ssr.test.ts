@@ -148,6 +148,28 @@ describe('renderBluaCommentsSsr', () => {
     expect(html).toContain('<p>Still here</p>');
   });
 
+  it('reserves bounded image space and still renders older images without dimensions', () => {
+    const root = bootstrap.threads.roots[0];
+    if (!root) throw new Error('Missing fixture');
+    const markup = (dimensions: { imageWidth?: number; imageHeight?: number }) =>
+      renderBluaCommentsSsr({
+        endpoint: 'https://api.example.com',
+        siteKey: 'pk_demo',
+        pageKey: '/demo',
+        bootstrap: {
+          ...bootstrap,
+          threads: {
+            ...bootstrap.threads,
+            roots: [{ ...root, imageDescription: 'Portrait', ...dimensions }],
+          },
+        },
+      });
+    expect(markup({ imageWidth: 120, imageHeight: 512 })).toContain(
+      'loading="lazy" decoding="async" width="75" height="320"',
+    );
+    expect(markup({})).toMatch(/<img loading="lazy" decoding="async" style="[^"]*max-height:320px/);
+  });
+
   it('includes time elements for every comment', () => {
     expect(html).toContain('<time datetime="2026-08-01T00:00:00.000Z">');
   });

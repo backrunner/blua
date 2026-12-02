@@ -4,7 +4,12 @@
   "private": true,
   "type": "module",
   "sideEffects": [
-    "./src/register.ts"
+    "./src/register.ts",
+    "./src/account-panel.ts",
+    "./dist/browser/embed.js",
+    "./dist/browser/embed/frame.js",
+    "./dist/browser/embed/lazy.js",
+    "./dist/browser/embed/account.js"
   ],
   "exports": {
     ".": {
@@ -18,17 +23,59 @@
     "./register": {
       "types": "./src/register.ts",
       "default": "./src/register.ts"
-    }
+    },
+    "./react": "./src/adapters/react.ts",
+    "./vue": "./src/adapters/vue.ts",
+    "./svelte": {
+      "types": "./src/adapters/BluaComments.svelte",
+      "svelte": "./src/adapters/BluaComments.svelte",
+      "default": "./src/adapters/BluaComments.svelte"
+    },
+    "./plugins/callouts": "./src/plugins/callouts.ts",
+    "./browser": "./dist/browser/embed.js",
+    "./browser/frame": "./dist/browser/embed/frame.js",
+    "./browser/host": "./dist/browser/embed/host.js",
+    "./browser/callouts": "./dist/browser/embed/callouts.js",
+    "./account-panel": "./src/account-panel.ts",
+    "./browser/lazy": "./dist/browser/embed/lazy.js",
+    "./browser/account": "./dist/browser/embed/account.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && pnpm bundle",
     "lint": "eslint src test",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "bundle": "node build-browser.mjs",
+    "bundle:worker": "pnpm bundle && cp dist/browser/embed.js ../../apps/api-worker/public/ && mkdir -p ../../apps/api-worker/public/embed && cp dist/browser/embed/*.js ../../apps/api-worker/public/embed/",
+    "pack:sdk": "pnpm build && node package-sdk.mjs"
   },
   "dependencies": {
     "@blua/domain": "workspace:*",
     "lit": "3.3.3",
     "lucide": "1.28.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "@types/react": "^19",
+    "react": "^19",
+    "react-dom": "^19",
+    "vue": "^3.5.0",
+    "svelte": "5.59.2"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "vue": "^3",
+    "svelte": "^5"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
   }
 }

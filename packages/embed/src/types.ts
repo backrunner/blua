@@ -1,3 +1,5 @@
+export const BLUA_COMMENTS_TAG = 'blua-comments';
+
 export type BluaAvatarTone =
   'pink' | 'mint' | 'sky' | 'lilac' | 'butter' | 'peach' | 'rose' | 'aqua';
 
@@ -24,6 +26,10 @@ export interface BluaCommentView {
   readonly replyToId: string | null;
   readonly depth: number;
   readonly authorName: string;
+  readonly avatarKey?: string;
+  readonly imageDescription?: string;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
   readonly authorUrl?: string | undefined;
   readonly authorBadge?: string | undefined;
   readonly initials: string;

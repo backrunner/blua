@@ -51,6 +51,8 @@ export const BLUA_DEFAULT_THEME = {
 } as const;
 
 export type BluaThemeToken = keyof typeof BLUA_DEFAULT_THEME;
+export type BluaThemeTokens = Readonly<Partial<Record<BluaThemeToken, string>>>;
+export type BluaThemeMode = 'auto' | 'light' | 'dark';
 
 // Same token names as the light theme; applied under
 // `@media (prefers-color-scheme: dark)` via the `--blua-auto-*` indirection.

@@ -2,7 +2,9 @@
 // comment list plus the bootstrap payload the component hydrates from. This
 // module is SSR-safe — no browser globals anywhere.
 
+import { translate, localeFor } from './widget-messages.js';
 import type { ApiBootstrapResponse, ApiCommentPublic } from './api-client.js';
+import type { BluaThemeMode } from './theme.js';
 
 const JSON_ESCAPES: Record<string, string> = {
   '<': '\\u003c',
@@ -30,7 +32,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseBootstrapScript(text: string): ApiBootstrapResponse | null {
   try {
     const parsed: unknown = JSON.parse(text);
-    if (!isRecord(parsed) || !isRecord(parsed.site) || !isRecord(parsed.threads)) {
+    if (
+      !isRecord(parsed) ||
+      !isRecord(parsed.site) ||
+      !isRecord(parsed.site.features) ||
+      !isRecord(parsed.page) ||
+      !isRecord(parsed.threads) ||
+      !Array.isArray(parsed.threads.roots) ||
+      !isRecord(parsed.threads.repliesByRoot)
+    ) {
       return null;
     }
     return parsed as unknown as ApiBootstrapResponse;
@@ -52,24 +62,70 @@ function escapeHtmlAttribute(value: string): string {
   return escapeHtmlText(value);
 }
 
-function renderSsrComment(comment: ApiCommentPublic, replies: ApiCommentPublic[]): string {
+export const commentImageBounds = 'max-width:min(100%,420px);max-height:320px;height:auto';
+
+export function commentImageSize(image: { imageWidth?: number; imageHeight?: number }) {
+  const { imageWidth, imageHeight } = image;
+  if (
+    !imageWidth ||
+    !imageHeight ||
+    !Number.isInteger(imageWidth) ||
+    !Number.isInteger(imageHeight) ||
+    imageWidth < 1 ||
+    imageHeight < 1 ||
+    imageWidth > 512 ||
+    imageHeight > 512
+  )
+    return;
+  const scale = Math.min(1, 420 / imageWidth, 320 / imageHeight);
+  return {
+    width: Math.max(1, Math.round(imageWidth * scale)),
+    height: Math.max(1, Math.round(imageHeight * scale)),
+  };
+}
+
+export function commentImageUrl(endpoint: string, site: string, id: string) {
+  return (
+    endpoint.replace(/\/+$/, '') +
+    '/v1/sites/' +
+    encodeURIComponent(site) +
+    '/comments/' +
+    encodeURIComponent(id) +
+    '/image'
+  );
+}
+
+function renderSsrComment(
+  comment: ApiCommentPublic,
+  replies: ApiCommentPublic[],
+  locale: string,
+  endpoint: string,
+  site: string,
+): string {
   const tombstone = comment.status === 'deleted';
-  const author = tombstone ? 'Deleted comment' : escapeHtmlText(comment.author.name);
+  const author = tombstone
+    ? translate(locale, 'Deleted comment')
+    : escapeHtmlText(comment.author.name);
   const body = tombstone
-    ? '<p class="blua-ssr-tombstone"><em>This comment was deleted.</em></p>'
+    ? `<p class="blua-ssr-tombstone"><em>${translate(locale, 'This comment was deleted.')}</em></p>`
     : // comment.safeHtml is SafeCommentHtml, sanitized server-side by
       // @blua/domain renderMarkdown — the same trust boundary as the live
       // component; it is the only value here that is not escaped.
       `<div class="blua-ssr-content">${comment.safeHtml}</div>`;
+  const size = commentImageSize(comment);
+  const dimensions = size ? ` width="${size.width}" height="${size.height}"` : '';
   const children =
     replies.length > 0
-      ? `<ol class="blua-ssr-replies">${replies.map((reply) => renderSsrComment(reply, [])).join('')}</ol>`
+      ? `<ol class="blua-ssr-replies">${replies.map((reply) => renderSsrComment(reply, [], locale, endpoint, site)).join('')}</ol>`
       : '';
   return (
     `<li><article>` +
     `<header><span class="blua-ssr-author">${author}</span>` +
     `<time datetime="${escapeHtmlAttribute(comment.createdAt)}">${escapeHtmlText(comment.createdAt)}</time></header>` +
     body +
+    (comment.status === 'published' && comment.imageDescription && endpoint
+      ? `<img loading="lazy" decoding="async"${dimensions} style="${commentImageBounds}" referrerpolicy="no-referrer" src="${escapeHtmlAttribute(commentImageUrl(endpoint, site, comment.id))}" alt="${escapeHtmlAttribute(comment.imageDescription)}">`
+      : '') +
     `</article>${children}</li>`
   );
 }
@@ -81,6 +137,7 @@ export interface BluaCommentsSsrOptions {
   readonly pageTitle?: string | undefined;
   readonly heading?: string | undefined;
   readonly locale?: string | undefined;
+  readonly theme?: BluaThemeMode;
   readonly bootstrap: ApiBootstrapResponse;
 }
 
@@ -88,7 +145,8 @@ export interface BluaCommentsSsrOptions {
 // a semantic static fallback list, so a server-rendered page shows readable
 // comments without JS and the component takes over on connect.
 export function renderBluaCommentsSsr(options: BluaCommentsSsrOptions): string {
-  const heading = options.heading ?? 'Comments';
+  const locale = localeFor(options.locale);
+  const heading = options.heading ?? translate(locale, 'Comments');
   const attributes = [
     `endpoint="${escapeHtmlAttribute(options.endpoint)}"`,
     `site-key="${escapeHtmlAttribute(options.siteKey)}"`,
@@ -99,15 +157,26 @@ export function renderBluaCommentsSsr(options: BluaCommentsSsrOptions): string {
   }
   attributes.push(`heading="${escapeHtmlAttribute(heading)}"`);
 
-  const roots = options.bootstrap.threads.roots;
+  attributes.push(`locale="${locale}"`);
+  if (options.theme) attributes.push(`theme="${escapeHtmlAttribute(options.theme)}"`);
+  return `<blua-comments ${attributes.join(' ')}>${renderBluaFallback(options.bootstrap, locale, options.endpoint)}<blua-lazy></blua-lazy></blua-comments>`;
+}
+export function renderBluaFallback(bootstrap: ApiBootstrapResponse, locale = 'en', endpoint = '') {
+  const roots = bootstrap.threads.roots;
   const items = roots
-    .map((root) => renderSsrComment(root, options.bootstrap.threads.repliesByRoot[root.id] ?? []))
+    .map((root) =>
+      renderSsrComment(
+        root,
+        bootstrap.threads.repliesByRoot[root.id] ?? [],
+        locale,
+        endpoint,
+        bootstrap.site.key,
+      ),
+    )
     .join('');
 
   return (
-    `<blua-comments ${attributes.join(' ')}>` +
-    `<script type="application/json" data-blua-bootstrap>${serializeBluaBootstrap(options.bootstrap)}</script>` +
-    `<ol class="blua-ssr-comments">${items}</ol>` +
-    `</blua-comments>`
+    `<script type="application/json" data-blua-bootstrap>${serializeBluaBootstrap(bootstrap)}</script>` +
+    `<ol class="blua-ssr-comments">${items}</ol>`
   );
 }

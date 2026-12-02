@@ -57,6 +57,7 @@ describe('createBluaApiClient', () => {
     expect(url.searchParams.get('pageTitle')).toBe('Hello');
     expect(url.searchParams.get('sort')).toBe('oldest');
     expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.headers['Content-Type']).toBeUndefined();
   });
 
   it('passes cursors through for comment and reply pagination', async () => {
@@ -103,6 +104,20 @@ describe('createBluaApiClient', () => {
     expect(calls[0]?.url).toContain('/comments/cmt_1/vote');
     expect(calls[0]?.body).toEqual({ value: 'up' });
     expect(calls[1]?.method).toBe('DELETE');
+    expect(calls[1]?.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('identifies an empty comment deletion as an authenticated JSON API request', async () => {
+    const { fetchImpl, calls } = mockFetch(() => ({ status: 204 }));
+    const client = createBluaApiClient({ ...config, fetchImpl });
+
+    await client.deleteComment('cmt_1', 'token-1');
+
+    expect(calls[0]).toEqual({
+      method: 'DELETE',
+      url: 'https://api.blua.test/v1/sites/pk_test/comments/cmt_1',
+      headers: { 'Content-Type': 'application/json', 'Blua-Guest-Token': 'token-1' },
+    });
   });
 
   it('includes a Turnstile challenge in the create payload when present', async () => {

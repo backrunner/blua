@@ -19,6 +19,10 @@ function shortDate(time: number, locale: string | undefined): string {
   }
 }
 
+// Most calls format a whole page in the same locale.
+let cachedLocale: string | undefined;
+let formatter: Intl.RelativeTimeFormat | undefined;
+
 export function formatRelativeTime(iso: string, locale?: string): string {
   const time = Date.parse(iso);
   if (Number.isNaN(time)) {
@@ -26,7 +30,10 @@ export function formatRelativeTime(iso: string, locale?: string): string {
   }
 
   try {
-    const formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    if (!formatter || locale !== cachedLocale) {
+      formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+      cachedLocale = locale;
+    }
     let duration = (time - Date.now()) / 1000;
     for (const [amount, unit] of DIVISIONS) {
       if (Math.abs(duration) < amount) {

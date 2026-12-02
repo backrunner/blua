@@ -1,9 +1,12 @@
+import { bootstrapPath, siteApiBase } from './bootstrap-request.js';
+
 // Tiny fetch client for the Blua comment API. Pure and testable: `fetch` is
 // resolved lazily at call time (or injected via `fetchImpl`), so importing
 // this module never touches browser globals.
 
 export interface ApiCommentAuthor {
   readonly name: string;
+  readonly avatarKey?: string;
   readonly websiteUrl?: string | undefined;
   readonly badge?: string | undefined;
 }
@@ -16,6 +19,9 @@ export interface ApiCommentPublic {
   readonly replyToId: string | null;
   readonly depth: number;
   readonly author: ApiCommentAuthor;
+  readonly imageDescription?: string;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
   readonly safeHtml: string;
   readonly plainText: string;
   readonly status: 'published' | 'pending' | 'deleted';
@@ -60,7 +66,9 @@ export interface ApiSitePublic {
   readonly features: {
     readonly guestCommenting: boolean;
     readonly voting: boolean;
+    readonly commentImages?: boolean;
   };
+  readonly privacyUrl?: string;
   readonly challenge?: ApiSiteChallenge | undefined;
 }
 
@@ -100,6 +108,7 @@ export interface CreateCommentPayload {
   readonly parentId?: string | null | undefined;
   readonly replyToId?: string | null | undefined;
   readonly content: { readonly format: 'markdown'; readonly value: string };
+  readonly image?: { readonly png: string; readonly description: string };
   readonly author?:
     { readonly displayName: string; readonly websiteUrl?: string | undefined } | undefined;
   readonly challenge?:
@@ -184,19 +193,27 @@ async function normalizeError(response: Response): Promise<BluaApiError> {
 
 export function createBluaApiClient(config: BluaApiClientConfig) {
   const fetchImpl: FetchLike = config.fetchImpl ?? ((url, init) => fetch(url, init));
-  const baseUrl = `${config.endpoint.replace(/\/+$/, '')}/v1/sites/${encodeURIComponent(config.siteKey)}`;
+  const baseUrl = siteApiBase(config.endpoint, config.siteKey);
 
   async function request<T>(
     path: string,
-    init: { method: string; headers?: Record<string, string>; body?: unknown },
+    init: {
+      method: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+      signal?: AbortSignal | undefined;
+    },
   ): Promise<T> {
     const headers: Record<string, string> = { ...init.headers };
-    if (init.body !== undefined) {
+    // The gateway requires a non-form media type for cross-origin writes, even empty DELETEs.
+    if (init.method !== 'GET') {
       headers['Content-Type'] = 'application/json';
     }
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method: init.method,
+      credentials: 'omit',
       headers,
+      ...(init.signal ? { signal: init.signal } : {}),
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
     if (!response.ok) {
@@ -217,10 +234,28 @@ export function createBluaApiClient(config: BluaApiClientConfig) {
   }
 
   return {
-    bootstrap(sort: CommentSort): Promise<ApiBootstrapResponse> {
-      return request<ApiBootstrapResponse>(`/bootstrap?${pageQuery({ sort })}`, {
-        method: 'GET',
-      });
+    viewerState(ids: string[], token: string) {
+      return request<{ items: { id: string; own: boolean; vote: 'up' | 'down' | null }[] }>(
+        '/account/comment-state',
+        {
+          method: 'POST',
+          headers: { 'Blua-Guest-Token': token },
+          body: { ids },
+        },
+      );
+    },
+    bootstrap(
+      sort: CommentSort,
+      view?: 'compact' | 'full',
+      signal?: AbortSignal,
+    ): Promise<ApiBootstrapResponse> {
+      return request<ApiBootstrapResponse>(
+        bootstrapPath(config.pageKey, config.pageTitle, sort, view),
+        {
+          method: 'GET',
+          signal,
+        },
+      );
     },
 
     listComments(sort: CommentSort, cursor?: string): Promise<ApiCommentListResponse> {
@@ -272,6 +307,12 @@ export function createBluaApiClient(config: BluaApiClientConfig) {
       });
     },
 
+    source(commentId: string, guestToken: string) {
+      return request<{ markdown: string; version: number }>(
+        '/comments/' + encodeURIComponent(commentId) + '/source',
+        { method: 'GET', headers: { 'Blua-Guest-Token': guestToken } },
+      );
+    },
     deleteComment(commentId: string, guestToken: string): Promise<void> {
       return request<void>(`/comments/${encodeURIComponent(commentId)}`, {
         method: 'DELETE',
