@@ -1,0 +1,5 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": { "strict": true, "skipLibCheck": true, "allowImportingTsExtensions": true },
+  "include": ["src", "tests", "*.ts", ".svelte-kit/**/*.d.ts"]
+}

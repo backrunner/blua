@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "blua-docs",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "blua.pwp.sh", "custom_domain": true }],
+  "build": { "command": "pnpm run build" },
+  "assets": {
+    "directory": "./build",
+    "not_found_handling": "404-page",
+  },
+}

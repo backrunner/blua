@@ -1,352 +1,358 @@
-# 隐私、合规与安全事件响应
+# Privacy, Compliance and Security Incident Response
 
-> 状态：Draft v0.1  
-> 注意：本文是工程与运营设计，不构成法律意见。生产部署必须由适用地区的隐私/法律负责人确认角色、法律基础、通知时限和数据传输机制。
+This document specifies target controls for release qualification. The current implementation and verification record is in [Implementation review](18-implementation-status.md).
 
-## 1. 设计目标
+Personal exports include the comment image and its description. An erasure removes image objects and descriptions along with the author’s original Markdown. A restored archive must replay the independently retained suppression ledger before public reads resume.
 
-- 只收集评论、身份、审核、通知和安全运营所必需的数据，并为每个字段定义目的、保留和访问角色。
-- 让访问、更正、导出、删除、限制处理、反对和申诉请求成为可验证、可恢复的 job，而不是人工执行零散 SQL。
-- 保证公开评论可用性不要求公开邮箱、原始 IP、通知目标、社交 token 或 provider trace。
-- 明确 Cloudflare、邮件、OAuth、Turnstile、AI/审核和 push provider 的数据流、地区与合同责任。
-- 安全事件中快速止损、保全证据、确定影响范围并履行适用的客户/监管通知义务。
-- 备份恢复后不会重新暴露已删除、已封禁、已退订或被判定高危的内容/目标。
+## Operating the implemented rights workflow
 
-## 2. 隐私角色与责任
+Visitors can update their local site profile, replace a managed avatar, download personal data and request erasure through the embed. The first-party account page also accepts a request across every linked site. The administrator reviews the request under Settings. Completion revokes credentials in scope, deletes avatar bytes and removes identifying snapshots. Personal exports include the subject’s reply read receipts. Site erasure removes those receipts along with the actor. Account erasure also removes the private default avatar. Requests are idempotent. A private erasure ledger must travel to the restore target independently of an older archive.
 
-Blua 同时支持托管和自托管，法律角色不能写死为单一结论：
+The controller supplies a privacy notice and point of contact, determines the legal basis for each purpose, selects regional storage and subprocessors, and handles restrictions, objections, exceptions and deadlines. Monitor pending tickets against the applicable one-month response window. Explain an extension and its reason within the original window where permitted. A technical erase operation alone cannot provide those organizational controls. [GDPR Articles 12, 15–22, 28, 32 and 44–49](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng)
 
-| 场景 | 可能角色 | 工程责任 |
+## 1. Design Objectives
+
+- Collect only data necessary for comments, identity, review, notification, and security operations, and define the purpose, retention, and access roles for each field.
+- Make access, correction, export, deletion, restriction of processing, objection, and complaint requests verifiable and recoverable as jobs, through an operator interface with an audit trail.
+- Ensure the availability of public comments does not require the public disclosure of email, original IP, notification targets, social token, or provider trace.
+- Clearly define the data flows, regions, and contractual responsibilities of Cloudflare, email, OAuth, Turnstile, AI/review, and push providers.
+- Quickly mitigate security incidents, preserve evidence, determine the scope of impact, and fulfill applicable customer and regulatory notification obligations.
+- After backup recovery, previously deleted, banned, unsubscribed, or high-risk content/targets should not be re-exposed.
+
+## 2. Privacy Roles and Responsibilities
+
+Blua supports both hosted and self-hosted models, and legal roles cannot be fixed as a single conclusion:
+
+| Scenario | Possible Roles | Engineering Responsibilities |
 | --- | --- | --- |
-| 官方托管，站点决定评论目的/政策 | 站点通常是 controller/business，Blua 运营方通常是 processor/service provider；平台安全用途可能形成独立责任 | DPA、subprocessor 清单、DSR 转交、租户隔离、平台级 abuse policy |
-| 官方托管，Blua 独立决定全局防滥用用途 | 可能对该有限处理承担独立/共同责任 | 单独目的说明、最小跨站信号、保留和 opt-out/权利流程 |
-| 自托管 | 部署者通常决定角色，Blua 项目是软件供应方 | 提供配置、文档、删除工具和安全更新；不宣称代替部署者合规 |
-| 第三方 AI/邮件/push | provider 可能是 subprocessor 或独立 controller，取决于合同/用途 | provider registry 记录地区、保留、训练、DPA 与字段映射 |
+| Officially hosted, site decides the purpose/policy of comments | The site is typically the controller/business, and Blua operator is typically the processor/service provider. platform security use may form independent responsibilities | DPA, subprocessor list, DSR transfer, tenant isolation, platform-level abuse policy |
+| Officially hosted, Blua independently decides global abuse prevention purposes | May bear independent or joint responsibility for this limited processing | Separate purpose statement, minimal cross-site signals, retention and opt-out/rights process |
+| Self-hosted | Deployer typically decides the role, Blua project is a software supplier | Provide configuration, documentation, deletion tools and security updates. does not claim to replace deployer compliance |
+| Third-party AI/email/push | Provider may be a subprocessor or independent controller, depending on contract/purpose | Provider registry records region, retention, training, DPA and field mapping |
 
-生产前必须冻结 `deployment privacy profile`：运营实体、联系渠道、目标地区、适用法规、Cloudflare account/资源地区、每个 provider、默认保留、是否允许 AI 和是否处理特殊类别/未成年人数据。
+Before production, the `deployment privacy profile` must be frozen: operational entity, contact channel, target region, applicable regulations, Cloudflare account/resource region, each provider, default retention, whether AI is allowed and whether special category/child data is processed.
 
-## 3. 数据分类
+## 3. Data Classification
 
-| 等级 | 示例 | 访问/处理规则 |
+| Level | Examples | Access/Processing Rules |
 | --- | --- | --- |
-| Public | published 评论安全 HTML、display name、公开头像、页面统计 | 可公共缓存；仍需内容安全、删除和版本控制 |
-| Internal | site ID、policy version、低敏感聚合、标准错误码 | 仅服务/成员角色；不放公开 DTO |
-| Confidential | 邮箱、pending/rejected 内容、report/appeal、IP 派生值、通知 recipient、导出 | 最小角色、`private,no-store`、日志 redaction、保留上限 |
-| Secret | session、guest capability、OAuth/provider token、webhook/device key、signing/envelope/backup key | 不回显；Worker secret 或 envelope；按用途/环境隔离和轮换 |
-| Restricted safety evidence | doxxing、可信威胁、违法内容候选、敏感附件 | 隔离存储、默认不预览、专门权限、每次访问 reason + audit |
+| Public | published comments, safe HTML, display name, public avatar, page statistics | Can be publicly cached. still requires content security, deletion, and version control |
+| Internal | site ID, policy version, low-sensitive aggregation, standard error codes | Only for service/member roles. not placed in public DTO |
+| Confidential | email, pending/rejected content, report/appeal, IP derived values, notification recipient, export | Minimum roles, `private,no-store`, log redaction, retention limits |
+| Secret | session, guest capability, OAuth/provider token, webhook/device key, signing/envelope/backup key | No echo. Worker secret or envelope. isolated by purpose/environment and rotated |
+| Restricted safety evidence | doxxing, credible threat, illegal content candidate, sensitive attachment | Isolated storage, default no preview, specialized permissions, reason + audit on each access |
 
-公开内容并非“无隐私”。评论可能含用户主动或他人恶意发布的个人信息，因此仍需要举报、遮蔽、删除和限制搜索/通知的能力。
+Public content is not "privacy-free". Comments may contain user-provided or maliciously posted personal information, so the ability to report, obscure, delete, and restrict search/notifications is still required.
 
 ## 4. Processing inventory
 
-以下是 1.0 的最小处理活动清单。法律基础列是待部署者确认的候选，不是全局结论。
+The following is the minimal list of processing activities for 1.0. The legal basis column is a candidate to be confirmed by the deployer, not a global conclusion.
 
-| 数据/字段 | 目的 | 来源 | 存储/接收方 | 默认保留方向 | 法律基础候选/权利说明 |
+| Data/Field | Purpose | Source | Storage/Recipient | Default Retention Direction | Legal Basis Candidate/Right Explanation |
 | --- | --- | --- | --- | --- | --- |
-| Published comment、revision | 提供评论、编辑、线程和审核 | 评论者/导入 | Data D1、公开 cache | 站点存续；删除后 source 30 天内清除 | 服务履约/合法利益；可访问、更正、删除、导出 |
-| Pending/rejected/spam | 审核、申诉、防重复垃圾 | 评论者/审核系统 | Data D1；选定 moderation provider | 默认 90 天以内，可更短 | 合法利益/安全；不公开，支持删除/限制 |
-| Display name/website/avatar | 公开作者展示 | 评论者/OAuth | Data D1、R2 | 账号/评论生命周期 | 服务履约；URL/媒体需安全代理 |
-| Email | guest 通知、账号身份、恢复 | 用户 | Better Auth/加密 actor 字段；邮件 provider | 账号/通知目的；删除或退订后最小 suppression | 服务履约/同意/合法利益，依用途确认 |
-| Password hash/session/account | 管理登录、社交身份 | 管理员/provider | Control D1/Better Auth | 会话到期；账号关闭后按政策清理 | 强安全访问；不进入站点导出 |
-| OAuth access/refresh token | 登录或明确的后续 provider 能力 | OAuth provider | Better Auth/加密存储 | 不需要后续能力则不长期保存 | 精确 scope；账号 unlink/revoke |
-| Guest capability/token hash | 访客编辑、删除、投票 | API/SDK | Data D1；token 在宿主 origin | 默认 30 天并轮换/撤销 | 不用于跨站跟踪 |
-| Raw IP | 短期诊断、攻击处置 | Cloudflare request | 默认不持久化；必要时加密安全事件 | 0 至 24 小时 | 仅安全必要；严格访问和自动删除 |
-| IP prefix/device HMAC | 短期 velocity、防重复 | API | Data D1/abuse ledger | 默认 30 天以内，purpose-specific pepper | 不可跨用途/跨站还原；支持 pepper rotation |
-| Turnstile token/result | challenge 验证 | 浏览器/Cloudflare | API 内存、最小消费记录 | token 不持久化；结果只留 reason/time | 不作为长期身份画像 |
-| Moderation input/output | 垃圾/安全分类 | 评论/第三方/LLM | Data D1 最小 trace、provider | 跟随评论/feedback policy | provider 需记录地区、训练/保留选择 |
-| Report/appeal | 用户安全、内容治理、公平复核 | reporter/作者/reviewer | Data D1、restricted evidence R2 | case 关闭后按类别/争议期，默认不永久 | reporter 身份不向 target 公开；可限制访问 |
-| Notification target/delivery | 发送回复、提及、运营告警 | 用户/管理员 | 加密 D1、邮件/push provider | target 到撤销；delivery 默认 90 天 | 偏好、退订、suppression；不作营销 |
-| Provider config/secret | 站点集成 | 管理员 | Control/Data D1 envelope、Worker secrets | 集成删除后密文清理，保留非敏感 audit | 只写不读 UI；每次解密受限 |
-| Upload/EXIF | 展示附件 | 用户 | R2 quarantine/public derivative | 临时 24h；已附着跟随评论 | 原图默认不公开；EXIF/GPS 清除 |
-| Import/export package | 可移植、恢复 | 管理员 | Private R2 | 默认 7 天下载窗口 | 短期 signed access；下载审计 |
-| Audit/security event | 归责、检测、事件响应 | 系统/管理员 | D1、独立摘要 R2/日志 sink | audit 默认 365 天；按风险和法规配置 | 不复制正文/secret；访问受限 |
-| Usage reservation/aggregate | 成本和防滥用 | 系统 | D1/DO/Analytics | 原子 reservation 短期；聚合按运营期 | 不作为用户画像或自动法律结论 |
-| Backup | 灾难恢复 | D1/R2 | 独立 private R2 | 轮换周期 + 最大恢复窗口 | 加密、访问审计；删除通过 suppression ledger 延续 |
-| Deletion/suppression marker | 防恢复复活、退订、封禁 | DSR/治理 | 独立 ledger + backup | 至少覆盖最长备份周期；必要 suppression 可更久 | 保存 HMAC/ID 和最小 reason，不保存已删正文 |
+| Published comment, revision | Provide comments, edits, threads and reviews | Commenter/import | Data D1, public cache | Site existence. delete after source cleared within 30 days | Service performance/legitimate interest. accessible, correct, delete, export |
+| Pending/rejected/spam | Review, appeal, anti-duplicate spam | Commenter/review system | Data D1. selected moderation provider | Default within 90 days, can be shorter | Legitimate interest/safety. not public, support delete/limit |
+| Display name/website/avatar | Public author display | Commenter/OAuth | Data D1, R2 | Account/comment lifecycle | Service performance. URL/media need secure proxy |
+| Email | Guest notification, account identity, recovery | User | Better Auth/encrypted actor field. email provider | Account/notification purpose. minimize suppression after deletion or unsubscribe | Service performance/consent/legitimate interest, confirmed by purpose |
+| Password hash/session/account | Manage login, social identity | Administrator/provider | Control D1/Better Auth | Session expiration. account closure per policy | Strong secure access. not enter site export |
+| OAuth access/refresh token | Login or explicit subsequent provider capability | OAuth provider | Better Auth/encrypted storage | Not long-term storage if subsequent capability is not needed | Exact scope. account unlink/revoke |
+| Guest capability/token hash | Guest edit, delete, vote | API/SDK | Data D1. token in host origin | Default 30 days and rotate/revoke | Not used for cross-site tracking |
+| Raw IP | Short-term diagnosis, attack response | Cloudflare request | Default not persistent. encrypted secure events if necessary | 0 to 24 hours | Only for security necessity. strict access and automatic deletion |
+| IP prefix/device HMAC | Short-term velocity, anti-duplicate | API | Data D1/abuse ledger | Default within 30 days, purpose-specific pepper | Not cross-purpose/cross-site reconstruction. support pepper rotation |
+| Turnstile token/result | Challenge verification | Browser/Cloudflare | API memory, minimum consumption record | Token not persistent. result only keep reason/time | Not as long-term identity profile |
+| Moderation input/output | Spam/safety classification | Comment/third party/LLM | Data D1 minimum trace, provider | Follow comment/feedback policy | Provider needs record region, training/retention selection |
+| Report/appeal | User safety, content governance, fair re-examination | Reporter/author/reviewer | Data D1, restricted evidence R2 | Case closed after category/dispute period, default not permanent | Reporter identity not public to target. can limit access |
+| Notification target/delivery | Send reply, mention, operational alert | User/administrator | Encrypted D1, email/push provider | Target to revoke. delivery default 90 days | Preference, unsubscribe, suppression. not for marketing |
+| Provider config/secret | Site integration | Administrator | Control/Data D1 envelope, Worker secrets | Cipher cleanup after integration deletion, retain non-sensitive audit | Only write no read UI. decryption limited each time |
+| Upload/EXIF | Display attachments | User | R2 quarantine/public derivative | Temporary 24h. attached with comment | Original image default not public. EXIF/GPS clear |
+| Import/export package | Portable, recovery | Administrator | Private R2 | Default 7-day download window | Short-term signed access. download audit |
+| Audit/security event | Accountability, detection, event response | System/administrator | D1, independent summary R2/log sink | Audit default 365 days. configured by risk and regulations | Do not copy body/secret. access restricted |
+| Usage reservation/aggregate | Cost and anti-abuse | System | D1/DO/Analytics | Atomic reservation short-term. aggregate by operational period | Not as user profile or automatic legal conclusion |
+| Backup | Disaster Recovery | D1/R2 | Independent private R2 | Rotation cycle + maximum recovery window | Encryption, access audit. deletion through suppression ledger continuation |
+| Deletion/suppression marker | Prevention of recovery resurrection, unsubscribe, ban | DSR/Governance | Independent ledger + backup | At least cover the longest backup cycle. necessary suppression can be longer | Save HMAC/ID and minimum reason, do not save deleted content |
 
-该 inventory 必须进入机器可读 schema/catalog。新增字段、provider、日志、metric 或导出项时，PR 必须声明 classification、purpose、retention、region、access roles、DSR behavior 和是否进入第三方。
+## 5. Privacy-by-default Product Behavior
 
-## 5. Privacy-by-default 产品行为
+### 5.1 Embed with Public Read
 
-### 5.1 Embed 与公共读取
+- Public bootstrap contains only public site/page/published thread. viewer, capability, author pending and notification status are obtained from `private,no-store` overlay.
+- Public DTO does not return email, IP/HMAC, OAuth/provider ID, internal actor relation, moderation trace or management role.
+- Avatar defaults to using a securely derived image uploaded by the user or a local fallback. Gravatar/remote avatars must not be directly requested by visitor browsers. if enabled, they are proxied and cached on the server to prevent leaking page URLs, IP addresses, and reading relationships to third parties.
+- Remote images within comments default to not automatically loading. they can be loaded upon image proxy/re-encode or by user click. Tracking pixel, automatic link preview and hidden beacon are prohibited.
+- SDK token defaults to being stored in tab/session scope, not entering URL, analytics, error reporting, SSR HTML or host enumerable DOM attributes.
+- SSR serializer escapes `<`, U+2028/U+2029 and script closing sequence. private overlay is not serialized to shared CDN pages.
 
-- 公共 bootstrap 只含 public site/page/published thread；viewer、capability、作者 pending 和通知状态从 `private,no-store` overlay 获取。
-- 公开 DTO 不返回邮箱、IP/HMAC、OAuth/provider ID、内部 actor relation、moderation trace 或管理 role。
-- 头像默认使用用户上传的安全衍生图或本地 fallback。Gravatar/远程头像不得由访客浏览器直接请求；如启用，服务端代理并缓存，避免把页面 URL、IP 和阅读关系泄漏给第三方。
-- 评论内远程图片默认不自动加载；允许时经 image proxy/re-encode 或由用户点击打开。禁止 tracking pixel、自动 link preview 和隐藏 beacon。
-- SDK token 默认在 tab/session 范围保存，不进入 URL、analytics、错误上报、SSR HTML 或宿主可枚举的 DOM attribute。
-- SSR serializer 转义 `<`、U+2028/U+2029 和 script closing sequence；私有 overlay 不序列化到共享 CDN 页面。
+### 5.2 Admin with Observability
 
-### 5.2 Admin 与 observability
+- List prioritizes display name/status, does not show full email, recipient, IP or secret. fields are accessed with field-level permissions, purpose and audit when needed.
+- Search snippet is pure text escaped. default does not index email, notification target, reporter identity or restricted evidence.
+- Logs are redacted at the event creation point, cannot rely on log platform post-processing. Authorization, Cookie, token, body, full email/IP, webhook URL and provider raw body are prohibited from being recorded.
+- Error tracking collects request/correlation ID, route group, error class and low cardinality status. user input is only recorded in length/hash/standard reason.
+- Product analytics default to no cross-site user identifier. High cardinality investigation data of site/actor uses access-controlled security store and has short retention.
 
-- 列表优先显示 display name/状态，不显示完整邮箱、recipient、IP 或 secret；需要查看时做字段级权限、purpose 和 audit。
-- 搜索 snippet 纯文本转义；默认不索引邮箱、notification target、reporter identity 或 restricted evidence。
-- 日志在事件创建点 redaction，不能依赖日志平台后处理；Authorization、Cookie、token、正文、完整邮箱/IP、webhook URL 和 provider raw body禁止记录。
-- 错误追踪采集 request/correlation ID、route group、error class 和低基数状态；用户输入只记录长度/hash/标准 reason。
-- 产品 analytics 默认无跨站用户标识。site/actor 高基数调查数据使用访问受控的 security store，并有短 retention。
+### 5.3 AI with Provider
 
-### 5.3 AI 与 provider
+- Site administrators can see which fields are sent after enabling a provider, the region, retention/training selection and failover degradation.
+- By default, only necessary fragments of `risk_text`, language, link facts and coarse-grained context are sent. email, IP, notification target, hidden notes or full thread are not sent.
+- Provider configuration must be able to disable by region/privacy profile. it cannot silently fallback to another region because the primary provider is non-compliant.
+- Third-party response only retains standard label/score/usage/model/version/error. original response is only saved when necessary and with restricted retention in diagnostic mode.
+- Using production comments for model training, long-term benchmarking or outsourcing manual annotation is a new data processing purpose, requiring separate review, contract, notice and dataset deletion mechanisms.
 
-- 站点管理员能看到启用 provider 后会发送哪些字段、接收地区、保留/训练选择和故障降级。
-- 默认只发送 `risk_text` 的必要片段、语言、链接事实和粗粒度上下文，不发送邮箱、IP、通知目标、隐藏备注或完整 thread。
-- Provider config 必须能按 region/privacy profile 禁用；不能因为主 provider 不合规就静默 fallback 到另一地区。
-- 第三方 response 只保留标准 label/score/usage/model/version/error；原始 response 仅在必要且有受限 retention 的诊断模式保存。
-- 使用生产评论做模型训练、长期 benchmark 或人工标注外包是新的处理目的，需要单独评审、合同、notice 和数据集删除机制。
+### 5.4 Email Provider Observability
 
-### 5.4 邮件 provider 可观测性
+- Cloudflare Email lifecycle event subscription writes recipient, subject, sender and SMTP detail into a dedicated Queue. Consumer only updates standard outcome/suppression based on event/message ID, and immediately discards PII/raw detail. dedicated DLQ adopts the same restrictions and shortest retention, cannot flow into general event bus.
+- Daily queries only the `emailSendingAdaptiveGroups` aggregation and does not use the `envelopeTo` dimension. Approximately 31 days of `emailSendingAdaptive` individual dataset contains recipient, subject, message/error detail, which can only be accessed through restricted, audited, and minimal time window break-glass process, and is not copied to Blua analytics/log.
+- Cloudflare currently enables Email preview for new sending domain by default, saving HTML/text/headers/attachments/raw message for about 7 days. After production onboarding, it is immediately disabled and drift detection is continuously performed. temporary diagnostic enablement requires privacy/security owner, incident ID, expiry and closure verification.
+- Provider-side suppression, analytics and preview are external steps of DSR/retention inventory. Cloudflare account suppression may retain full address due to bounce/complaint and affect all uses of the same account. Blua only saves HMAC marker and records provider exception/term, cannot commit to deleting provider's minimal records for anti-abuse retention.
 
-- Cloudflare Email lifecycle event subscription 会把 recipient、subject、sender 和 SMTP detail写入专用 Queue。consumer 只按 event/message ID更新标准 outcome/suppression，立即丢弃 PII/raw detail；专用 DLQ 采用同等限制和最短保留，不能流入普通事件总线。
-- 日常只查询 `emailSendingAdaptiveGroups` 聚合且不使用 `envelopeTo` 维度。约 31 天的 `emailSendingAdaptive` individual dataset包含 recipient、subject、message/error detail，只能通过受限、审计、最小时间窗的 break-glass 流程访问，不复制到 Blua analytics/log。
-- Cloudflare 当前为新 sending domain 默认开启 Email preview，约 7 天保存 HTML/text/headers/attachments/raw message。production onboarding 后立即关闭并持续 drift detection；临时诊断启用需要 privacy/security owner、incident ID、expiry和关闭验证。
-- Provider-side suppression、analytics和preview是 DSR/retention inventory 的外部步骤。Cloudflare account suppression 可能因 bounce/complaint继续保留完整地址且影响同 account 所有用途；Blua只能保存HMAC marker并记录 provider exception/期限，不能向数据主体承诺已删除 provider为反滥用保留的最小记录。
 
-## 6. 数据主体请求（DSR）
+## 6. Data Subject Request (DSR)
 
-### 6.1 请求入口与归属
+### 6.1 Request Entry and Assignment
 
-- 每个站点隐私页面显示 controller/部署者联系信息和 Blua 托管方适用的处理者联系渠道。
-- 平台先定位 deployment/site 和角色；属于站点 controller 的请求安全转交并记录 SLA，不让请求者在多方之间反复猜测。
-- 请求状态：`received -> identity_pending -> scoped -> executing -> review -> completed | denied`，拒绝需要标准 reason 和申诉/投诉渠道。
-- 法律时限由 deployment privacy profile 配置并由 deadline alert 跟踪；代码不假设全球统一期限。
+- Each site privacy page displays controller/deployer contact information and Blua host applicable processor contact channels.
+- The platform first locates deployment/site and role. requests belonging to the site controller are securely forwarded and logged with SLA, preventing requestors from repeatedly guessing between multiple parties.
+- Request status: `received -> identity_pending -> scoped -> executing -> review -> completed | denied`, denial requires standard reason and appeal/complaint channels.
+- Legal deadlines are configured by deployment privacy profile and tracked by deadline alert. code does not assume global uniform deadlines.
 
-### 6.2 身份验证
+### 6.2 Authentication
 
-- 登录用户使用 fresh session；高风险导出/删除要求 TOTP。
-- guest 优先使用原 capability；丢失时可向原评论邮箱发送一次性验证链接，但不能因为知道邮箱就接管全部同邮箱评论。
-- 请求额外身份证件必须是最后手段、有明确依据和极短 retention；普通评论删除不默认收集政府证件。
-- 验证信息与请求材料本身按 Confidential 处理，不放普通 audit/log。
+- Logged-in users use fresh session. high-risk export/delete requires TOTP.
+- Guests prioritize original capability. when lost, a one-time verification link can be sent to the original comment email, but knowing the email does not allow takeover of all comments with the same email.
+- Additional identification documents required for a request must be a last resort, with clear justification and very short retention. ordinary comment deletion does not default to collecting government-issued documents.
+- Verification information and request materials themselves are treated as Confidential and are not placed in regular audit/log.
 
-### 6.3 Access/portability
+### 6.3 Access/Portability
 
-导出包括请求者自己的 profile、comments/revisions（政策允许部分）、preferences、notification targets 的安全描述、report/appeal 状态和处置记录。必须排除：
+Export includes the requester's profile, comments/revisions (partially allowed by policy), preferences, notification targets' secure description, report/appeal status and disposition records. Must exclude:
 
-- 他人的邮箱、reporter 身份、内部 security signals、provider secret、完整审核员私人备注。
-- 可用于绕过检测的精确规则/信誉权重。
-- 不属于请求 site/actor 的共享 thread 数据；公共上下文以链接/公开投影提供。
+- Others' emails, reporter identity, internal security signals, provider secret, complete auditor private notes.
+- Precise rules/credit weights that could be used to bypass detection.
+- Shared thread data not belonging to the request site/actor. public context is provided as links/public projections.
 
-导出 JSON/JSONL 有 schema version、manifest、checksum、生成时间和 expiry；下载 URL 单次/短期、`private,no-store`，访问写 audit。
+Export JSON/JSONL has schema version, manifest, checksum, generation time and expiry. download URL is single-use/short-term, `private,no-store`, and accessed for audit.
 
-### 6.4 Correction/restriction/objection
+### 6.4 Correction/Restriction/Objection
 
-- 可更正 display name、website、notification preference；评论更正产生 revision，不篡改原 audit。
-- 争议处理期间可将内容转 pending/restricted processing，暂停 AI 重处理和外部通知，同时保留解决争议所需最小数据。
-- 对非必要 analytics/模型改进的 objection/opt-out 不应阻止核心评论和安全防护；平台需区分必要 security processing 与可选产品 analytics。
+- Can correct display name, website, notification preference. comment correction generates a revision, without altering the original audit.
+- During dispute resolution, content can be put on hold/restricted processing, pausing AI reprocessing and external notifications, while retaining the minimum data needed to resolve the dispute.
+- Objection/opt-out to non-essential analytics/model improvements should not block core comments and security protection. the platform must distinguish between necessary security processing and optional product analytics.
 
-### 6.5 Deletion protocol
+### 6.5 Deletion Protocol
 
-删除是跨系统 workflow，不是单表 `DELETE`：
+Deletion is a cross-system workflow, not a single-table `DELETE`:
 
-1. 验证 actor、site、scope 和 legal hold；生成 stable deletion request ID。
-2. 立即撤销 session/guest token/notification target，公开内容转 tombstone 或隐藏。
-3. 在同一业务 batch 写 `deletion_ledger`、outbox 和实体删除状态；ledger 不复制正文。
-4. 清除/匿名化 D1 profile、source/revisions、report/appeal 中非必要 PII；有回复的 thread 保留最小无身份 tombstone。
-5. 删除 R2 原图/衍生图、avatar、未过期 export/import 和 moderation raw artifact；幂等处理对象不存在。
-6. 删除/重建 FTS、cache、analytics projection、notification inbox/delivery recipient snapshot。
-7. 向支持删除 API 的第三方 provider 发起删除；不支持时记录合同保留与预计到期。
-8. 完成 verification query，记录每个 system 的 count/status/error，不记录被删正文。
-9. 未完成项进入有 owner 的 retry/exception queue；不能向用户假称已全部完成。
+1. Validate actor, site, scope and legal hold. generate stable deletion request ID.
+2. Immediately revoke session/guest token/ notification target, convert public content to tombstone or hide.
+3. Write `deletion_ledger`, outbox and entity deletion status within the same business batch. ledger does not copy the body.
+4. Clear or anonymize D1 profile, source/revisions, non-essential PII in report/appeal. threads with replies retain minimal identity-free tombstone.
+5. Delete R2 original/derived images, avatar, unexpired export/import and moderation raw artifact. idempotent objects do not exist.
+6. Delete/Rebuild FTS, cache, analytics projection, notification inbox/delivery recipient snapshot.
+7. Initiate deletion with third-party providers that support deletion API. record contract retention and expected expiration if not supported.
+8. Complete verification query, record count/status/error for each system, without recording deleted content.
+9. Incomplete items enter a retry/exception queue with owner. cannot falsely claim to the user that all have been completed.
 
-需要继续阻止邮件或攻击者的 suppression 记录只保存 purpose-scoped HMAC、scope、reason class 和 expiry。不得以“防滥用”为由永久保留完整邮箱、IP 或已删评论。
+Records needed to continue blocking emails or attackers are saved only as purpose-scoped HMAC, scope, reason class and expiry. Shall not retain complete emails, IP addresses or deleted comments permanently on the grounds of "anti-abuse".
 
-## 7. Retention 与 legal hold
+## 7. Retention and Legal Hold
 
-### 7.1 Retention hierarchy
+### 7.1 Retention Hierarchy
 
-1. 法律/合同最低要求（经法律负责人确认）。
-2. 部署级最大保留上限。
-3. 站点可在上限内选择更短期限。
-4. 数据类别默认期限。
-5. 个案 legal hold，只覆盖明确 scope 和期限。
+1. Legal/contract minimum requirement (confirmed by legal owner).
+2. Deployment-level maximum retention limit.
+3. Site may choose a shorter retention period within the limit.
+4. Default retention period for data category.
+5. Case-specific legal hold, which only covers a clearly defined scope and period.
 
-任何站点设置不得突破部署级 privacy maximum。`retain forever` 不是默认选项；需要显式理由、owner 和定期复核。
+No site settings may exceed the deployment-level privacy maximum. "Retain forever" is not a default option. it requires explicit justification, owner, and regular review.
 
 ### 7.2 Enforcement
 
-- 每日 retention job 按 shard、category、cursor 分批执行，记录 eligible/deleted/failed counts 和 oldest overdue age。
-- 清理顺序先 public/cache/index，再正文/PII，最后无 PII tombstone/aggregate；对安全内容可先 quarantine 再按专门 policy 清理。
-- legal hold 包含 case ID、scope、authority、created/expires/reviewer；到期自动提醒，不静默永久延长。
-- 任何 job replay 幂等；失败不会重发通知或恢复 public visibility。
-- retention backlog 和删除 exception 是告警，不只在 dashboard 显示。
+- Daily retention job is executed in batches by shard, category, and cursor, recording eligible/deleted/failed counts and oldest overdue age.
+- Cleanup order is first public/cache/index, then body/PII, and finally non-PII tombstone/aggregate. for secure content, quarantine is performed first, followed by cleanup according to a specific policy.
+- Legal hold includes case ID, scope, authority, created/expires/reviewer. automatic reminder when expiring, not silently extended indefinitely.
+- Any job replay is idempotent. failure does not result in re-notification or restoration of public visibility.
+- Retention backlog and deletion exception are alerts, not only displayed on the dashboard.
 
-### 7.3 Backup 与删除
+### 7.3 Backup and Deletion
 
-备份不可为单个 DSR 原地修改时：
+Backup is not allowed to be modified in-place for individual DSR:
 
-- 备份有固定最大寿命、加密、受限访问，并且不用于日常查询。
-- `deletion_ledger`、unsubscribe/suppression、banned malicious hash 作为独立小型恢复覆盖集，与数据库备份分开且至少同等可靠。
-- 恢复到新资源后保持网络隔离/maintenance mode，先恢复 ledger，再重放删除、visibility 和 suppression，然后重建 cache/index。
-- verification 比较 request IDs/counts，并抽样确认已删除 actor/comment/object 不可通过公共、owner、search、asset 或 export 路径访问。
-- 完成 privacy/security sign-off 后才切换 production binding；任何未应用项阻塞开放流量。
+- Backup has a fixed maximum lifespan, encryption, restricted access, and is not used for daily queries.
+- `deletion_ledger`, unsubscribe/suppression, banned malicious hash are independent small recovery coverage sets, separate from database backup and at least equally reliable.
+- After recovery to a new resource, maintain network isolation/maintenance mode, first recover ledger, then replay deletion, visibility, and suppression, then rebuild cache/index.
+- Verification compares request IDs/counts, and samples to confirm that deleted actor/comment/object cannot be accessed via public, owner, search, asset, or export paths.
+- Only after privacy/security sign-off can production binding be switched. any unapplied items block open traffic.
 
-## 8. Subprocessor、数据驻留与跨境传输
+## 8. Subprocessor, Data Residency, and Cross-Border Transfers
 
 ### 8.1 Registry
 
-每个外部服务记录：
+Each external service must be recorded:
 
-- provider/legal entity、用途、发送字段、数据主体类型。
-- processing/storage region、可能的 onward subprocessors。
-- retention、training/default opt-out、security/DPA 链接。
-- transfer mechanism（如适用）、合同 owner、review/expiry date。
-- API endpoint allowlist、credential owner、删除/导出能力、breach contact。
+- provider/legal entity, purpose, fields sent, data subject type.
+- processing/storage region, possible onward subprocessors.
+- retention, training/default opt-out, security/DPA links.
+- transfer mechanism (if applicable), contract owner, review/expiry date.
+- API endpoint allowlist, credential owner, delete/export capability, breach contact.
 
-Cloudflare Workers、D1、R2、Queues、Turnstile、Email Service（含 account suppression、event subscription、GraphQL individual/aggregate data 和 Email preview），以及 Resend/SMTP host、OAuth、Discord、Telegram、Bark、AI/审核 provider 均必须进入 registry。仅仅“运行在 Cloudflare”不能自动形成应用层数据驻留保证；资源 location、流量路径、日志和每个第三方都要实际验证。
+Cloudflare Workers, D1, R2, Queues, Turnstile, Email Service (including account suppression, event subscription, GraphQL individual/aggregate data and Email preview), as well as Resend/SMTP host, OAuth, Discord, Telegram, Bark, AI/audit provider must be included in the registry. Simply "running on Cloudflare" is not sufficient to automatically ensure application-layer data residency. resource location, traffic path, logs, and each third party must be verified in practice.
 
-### 8.2 Change control
+### 8.2 Change Control
 
-- 新增 provider 或地区属于 privacy/security review item；不能通过任意 URL 配置绕过 registry。
-- subprocessor 重大变化按合同/政策提前通知适用客户，并提供必要的 objection/migration 路径。
-- region failover 不得把数据静默移到未批准地区；不可用时 fail closed 到 pending/本地规则，而不是跨区 fallback。
-- 自托管文档说明部署者负责选择资源地区和第三方；默认配置仍采用最小传输。
+- Adding a new provider or region is a privacy/security review item. it cannot be bypassed by any URL configuration.
+- Major changes to subprocessors must notify applicable customers in advance under the contract/policy, and provide necessary objection/migration paths.
+- Region failover must not silently move data to an unapproved region. when unavailable, fail closed to pending/local rules, not cross-region fallback.
+- Self-hosted documentation must specify that the deployer is responsible for selecting the region of resources and third parties. the default configuration still uses minimal transmission.
 
-## 9. 合规触发矩阵
+## 9. Compliance Trigger Matrix
 
-| Framework/场景 | 何时关注 | 必须落到工程/运营的事项 |
+| Framework/Scenario | When to Pay Attention | Matters That Must Be Addressed in Engineering/Operations |
 | --- | --- | --- |
-| GDPR/UK GDPR | 向相关地区个人提供服务或监测行为 | controller/processor 角色、记录处理活动、DPA、权利、DPIA 触发、跨境机制、breach 评估 |
-| Singapore PDPA | 新加坡组织收集/使用/披露个人数据 | 通知/同意或例外、目的限制、保护、保留、访问/更正、跨境保护、DPO/事件评估 |
-| CCPA/CPRA | 达到适用门槛并处理加州 consumer 数据 | notice、access/delete/correct、service-provider 合同、sale/share 判定、敏感信息限制 |
-| 中国 PIPL/数据本地化规则 | 面向中国境内个人或达到相关跨境/重要数据条件 | 单独同意/法律基础、敏感信息、境内代表/本地化和跨境机制专项法律评估 |
-| 未成年人 | 服务面向儿童或明知收集儿童数据 | 年龄/监护人策略、默认高隐私、禁画像/非必要 AI、快速安全升级、专门 DPIA/法律评审 |
-| 医疗/金融/雇佣等高敏感社区 | 评论可能系统性包含特殊类别/受监管数据 | 禁止默认公开/AI 传输、严格 access/retention、专门合同/加密/审核、可能不适合通用托管版 |
+| GDPR/UK GDPR | Providing services or monitoring behavior to relevant regions' individuals | controller/processor roles, record of processing activities, DPA, rights, DPIA trigger, cross-border mechanisms, breach assessment |
+| Singapore PDPA | Singapore organizations collecting/using/disclosing personal data | notification/agreement or exception, purpose limitation, protection, retention, access/correction, cross-border protection, DPO/event assessment |
+| CCPA/CPRA | Reaching applicable thresholds and processing California consumer data | notice, access/delete/correct, service-provider contracts, sale/share determination, restriction of sensitive information |
+| China PIPL/Data Localization Rules | Targeting Chinese individuals or meeting relevant cross-border/important data conditions | separate agreement/legal basis, sensitive information, domestic representative/localization and cross-border mechanism specific legal review |
+| Minors | Services targeting children or knowingly collecting children's data | age/parental strategy, default high privacy, prohibition of profiling/non-essential AI, rapid secure upgrade, specialized DPIA/legal review |
+| Healthcare/Finance/Employee etc. High Sensitivity Communities | Reviewing possible systematic inclusion of special categories/regulated data | prohibition of default public/AI transmission, strict access/retention, specialized contracts/encryption/audit, possibly unsuitable for general hosting version |
 
-具体适用性和通知时限由法律负责人维护的 `compliance profile` 决定。代码提供字段、deadline、hold 和 evidence，不自行宣称“GDPR compliant”等无条件结论。
+The specific applicability and notification deadlines are determined by the `compliance profile` maintained by the legal officer. Code provides fields, deadline, hold and evidence, and does not independently claim "GDPR compliant" or similar unconditional conclusions.
 
 ## 10. Tamper-evident audit
 
 ### 10.1 Entry design
 
-高风险 audit entry 至少包含：sequence、deployment/site、actor/session class、action、resource type/ID、before/after 字段级摘要、reason、request/correlation ID、policy/config version、timestamp 和 previous hash。禁止保存 secret 或完整敏感正文。
+High-risk audit entry must include: sequence, deployment/site, actor/session class, action, resource type/ID, field-level summary before/after, reason, request/correlation ID, policy/config version, timestamp and previous hash. Secret or full sensitive content must not be saved.
 
 ```text
 entryHash = SHA-256(previousHash || canonicalJson(entryWithoutHashes))
 ```
 
-- 每个 control/data shard 独立单调 sequence/hash chain，writer 通过唯一 domain port 追加。
-- 每日/固定 entry 数生成 checkpoint：first/last sequence、head hash、count、gap summary、environment 和 schema version。
-- checkpoint 使用与业务 signing/envelope key 分离的 audit key 签名，写入独立 private R2 prefix，并发送到不同权限的日志/对象 sink。
-- R2 对 checkpoint/备份摘要启用 Bucket Lock 的保留规则，阻止指定期间覆盖/删除；权限上将业务 Worker 与 bucket policy 管理分开。
-- 定时 verifier 从上一个可信 checkpoint 重算链、检查 gap/重复/clock anomaly，并告警。
+- Each control/data shard maintains an independent monotonically increasing sequence/hash chain, writer appends via a unique domain port.
+- Daily/fixed number of entries generate checkpoint: first/last sequence, head hash, count, gap summary, environment and schema version.
+- Checkpoint is signed with an audit key separate from business signing/envelope key, written to an independent private R2 prefix, and sent to different permissioned log/object sink.
+- R2 enables Bucket Lock retention rules for checkpoint/backups summary, preventing overwrite/delete during specified period. business Worker and bucket policy management are separated in permissions.
+- Scheduled verifier re-calculates the chain from the last trusted checkpoint, checks gap/repeat/clock anomaly, and alerts.
 
-这是 **tamper-evident**，不是绝对不可篡改：同时控制应用、audit signing key、R2 管理权限和外部 sink 的攻击者仍可伪造未来记录；Bucket Lock 也不替代独立权限、签名和监控。文档/UI 不得使用“immutable audit”作无条件承诺。
+This is **tamper-evident**, not absolutely unalterable: an attacker who controls the application, audit signing key, R2 management permissions, and external sink can forge future records. Bucket Lock does not replace independent permissions, signatures, and monitoring. Documentation/UI must not use "immutable audit" as an unconditional promise.
 
 ### 10.2 Access
 
-- 普通 Moderator 只能看与自己操作/站点相关的非敏感 audit；不能删除或改变保留。
-- Platform security 读取跨站 security event 需要 purpose 和审计，默认不显示评论正文。
-- 导出 audit 需要 fresh MFA、明确时间/site/action filter、短期下载和双人批准（高范围时）。
+- Ordinary Moderator can only view non-sensitive audit related to their own operations/site. cannot delete or modify retention.
+- Platform security requires purpose and audit to read cross-site security events, default not displaying comment body.
+- Exporting audit requires fresh MFA, explicit time/site/action filter, short download and dual approval (for high scope).
 
 ## 11. Incident classification
 
-| Severity | Blua 定义 | 例子 | 初始响应目标 |
+| Severity | Blua Definition | Examples | Initial Response Objective |
 | --- | --- | --- | --- |
-| SEV-0 Critical | 正在发生的系统性跨租户/密钥/供应链 compromise，或高概率现实严重伤害 | signing root 泄漏、恶意 SDK 发布、公共 cache 泄漏大量 pending、CSAM/可信迫近威胁处理失控 | 立即 paging；授权人员可先启 kill switch，持续指挥 |
-| SEV-1 High | 单租户完全接管、stored XSS、重大恶意发信、确认 PII 泄漏或不可恢复数据风险 | owner session 接管、SSRF 取到内部数据、删除 ledger 未应用的 production restore | 快速 paging 与 incident commander，冻结相关路径 |
-| SEV-2 Medium | 影响有限、无确认敏感泄漏但需要跨团队处置 | 单 provider token 泄漏且已隔离、report queue 严重超时、单站 DoW | 工作时段/值班响应，时限内修复和复盘 |
-| SEV-3 Low | 无安全边界突破的异常或 near miss | 被阻止的探测、测试环境 secret 误配且不可达 production | 正常队列，保留趋势和预防项 |
+| SEV-0 Critical | Systemic cross-tenant/key/ supply chain compromise in progress, or high probability of real severe harm | signing root leak, malicious SDK release, public cache leak of many  pending, CSAM/trusted approaching threat handling out of control | Immediate paging. authorized personnel may first activate kill switch, continuous command |
+| SEV-1 High | Full tenant takeover, stored XSS, major malicious email, confirmed PII leak or irreversible data risk | owner session takeover, SSRF obtaining internal data, delete ledger not applied production restore | Quick paging and incident commander, freeze related paths |
+| SEV-2 Medium | Limited impact, no confirmed sensitive leak but requires cross-team handling | Single provider token leak and already isolated, report queue severe timeout, single site DoW | Response during work hours/on duty, fix and post-mortem within time limit |
+| SEV-3 Low | Abnormal or near miss with no security boundary breach | Blocked detection, test environment secret misconfiguration and unreachable production | Normal queue, retain trend and prevention items |
 
-实际级别取最高的 confidentiality、integrity、availability、用户安全、法律/信誉影响，并随证据上调或下调。未知影响不自动定低级。
+The actual level is taken as the highest among confidentiality, integrity, availability, user security, legal/credibility impact, and adjusted up or down according to evidence. Unknown impact does not automatically set to low level.
 
 ## 12. Incident response lifecycle
 
 ### 12.1 Roles
 
-- Incident Commander：决策、时间线、资源和交接。
-- Technical Lead：调查、containment、修复与验证。
-- Security/Privacy Lead：证据、影响数据、威胁与 breach assessment。
-- Trust & Safety Lead：内容伤害、举报/申诉、用户安全处置。
-- Communications/Legal：客户、provider、监管/执法沟通；小团队可兼任但需明确身份。
-- Scribe：只记录必要事件事实、决策和 evidence ID，不复制 secret/敏感正文到普通聊天。
+- Incident Commander: decision-making, timeline, resources, and handover.
+- Technical Lead: investigation, containment, remediation, and verification.
+- Security/Privacy Lead: evidence, impact data, threat, and breach assessment.
+- Trust & Safety Lead: content harm, reporting/claims, and user safety handling.
+- Communications/Legal: communication with customers, providers, regulatory/enforcement authorities. may be combined by small teams but must be clearly identified.
+- Scribe: only record necessary event facts, decisions, and evidence ID. do not copy secret/sensitive content into regular chat.
 
 ### 12.2 Phases
 
-1. **Detect/Triage**：创建 incident ID、严重度、影响假设、owner；保护原日志/对象和 audit checkpoint。
-2. **Contain**：撤销 session/token/key、启精确 kill switch、隔离 site/provider/route、停止 purge/retention 等可能毁证任务。
-3. **Investigate**：建立 UTC timeline，查询 request/event/delivery/audit IDs，确定首次/最后活动、数据类别、租户/用户和第三方。
-4. **Eradicate**：修复根因、轮换完整 credential family、移除恶意 artifact、补 migration/data repair 和回归测试。
-5. **Recover**：staging 验证后渐进恢复；监控复发；缓存/SDK/Queue 等非即时回滚面分别处理。
-6. **Assess/Notify**：由法律/隐私负责人按地区和合同判断是否、何时通知 regulator、客户、用户、provider；记录决定和事实依据。
-7. **Review**：无责复盘、TM/测试/runbook 更新、owner/date；验证 action 真正关闭。
+1. **Detect/Triage**: create incident ID, severity, impact assumption, owner. protect original logs/objects and audit checkpoint.
+2. **Contain**: revoke session/token/key, activate precise kill switch, isolate site/provider/route, stop purge/retention etc. tasks that may destroy evidence.
+3. **Investigate**: establish UTC timeline, query request/event/delivery/audit IDs, determine first/last activity, data category, tenant/user, and third-party.
+4. **Eradicate**: fix root cause, rotate complete credential family, remove malicious artifact, perform migration/data repair and regression testing.
+5. **Recover**: progressively restore after staging verification. monitor recurrence. handle non-immediate rollback surfaces such as cache/SDK/Queue separately.
+6. **Assess/Notify**: determine whether and when to notify regulator, customer, user, provider based on region and contract by legal/privacy lead. record decision and factual basis.
+7. **Review**: blameless post-mortem, update TM/test/runbook, owner/date. verify that action truly closes the incident.
 
 ## 13. Required runbooks
 
-### 13.1 Cross-tenant read/write 或 cache leak
+### 13.1 Cross-tenant read/write or cache leak
 
-- 立即禁用相关 route/cache、切 public reads 到 primary/no-store 或 maintenance response；不要只 purge 一个 POP。
-- 保存 cache key/header 样本、部署 version 和访问日志；定位 site/origin/viewer/pending 是否进入缓存。
-- 查询受影响 object/site/request 范围，撤销暴露 capability/token；必要时强制 renderer/config/content version bump。
-- 修复 scope/cache invariant，运行全 endpoint tenant matrix 后再渐进恢复。
+- Immediately disable related route/cache, switch public reads to primary/no-store or maintenance response. do not just purge one POP.
+- Save cache key/header samples, deployment version and access logs. locate site/origin/viewer/pending whether entering cache.
+- Query affected object/site/request scope, revoke exposed capability/token. if necessary, force renderer/config/content version bump.
+- Fix scope/cache invariant, run full endpoint tenant matrix before progressive recovery.
 
 ### 13.2 Secret/session compromise
 
-- 确定 secret 类型与 blast radius；先撤销/轮换，不在普通日志/issue 粘贴值。
-- signing key compromise 需拒绝旧 `kid`/token family；envelope key compromise 需重加密并轮换 provider credential；OAuth/provider key同时在上游撤销。
-- Better Auth session compromise 撤销 server state并绕过 cookie cache；检查 owner/MFA/recovery 变更和导出。
-- 搜索使用痕迹、不是搜索 secret 明文；更新 secret scan pattern 和最小 binding。
+- Determine secret type and blast radius. first revoke/rotate, do not paste values in regular logs/issue.
+- Signing key compromise requires rejecting old `kid`/token family. envelope key compromise requires re-encrypt and rotate provider credential. OAuth/provider key are also revoked upstream.
+- Better Auth session compromise revokes server state and bypasses cookie cache. check owner/MFA/recovery changes and exports.
+- Search for usage traces, not search secret plaintext. update secret scan pattern and minimum binding.
 
-### 13.3 Stored XSS 或恶意 SDK artifact
+### 13.3 Stored XSS or malicious SDK artifact
 
-- 关闭受影响 renderer/feature/CDN version，设置严格 CSP/kill switch；保留 hash，不在浏览器打开 payload。
-- 若是 SDK 供应链，撤销 npm release token、deprecate/阻断版本、发布校验过的修复和宿主缓解说明；不能假设所有网站立即升级。
-- 批量重渲染前用新 sanitizer shadow 检查，防止 job 再触发通知或公开危险内容。
+- Disable affected renderer/feature/CDN version, set strict CSP/kill switch. retain hash, do not open payload in browser.
+- If it is SDK supply chain, revoke npm release token, deprecate/block version, publish verified fix and host mitigation explanation. cannot assume all sites upgrade immediately.
+- Before batch re-render, check with new sanitizer shadow to prevent job from triggering notification or public dangerous content.
 
 ### 13.4 Malicious tenant/outbound campaign
 
-- site outbound kill switch、provider suppression 和域名/recipient 隔离；保留 inbox，不删除评论证据。
-- 通知 provider、邮件信誉团队和受影响客户按事实协调；禁止攻击者继续 provider test/fallback。
-- 评估 shared sender/domain/credential 是否需要轮换或临时隔离其他租户。
-- 若使用 Cloudflare Email，按 account-level suppression/quota评估 blast radius；production preview保持关闭，只有事件调查批准后才最小时间窗查询 individual event，不能为取证无界开启正文预览。
+- Site outbound kill switch, provider suppression and domain/recipient isolation. retain inbox, do not delete comment evidence.
+- Notify provider, email reputation team and affected customers according to facts. prohibit attacker from continuing provider test/fallback.
+- Evaluate shared sender/domain/credential whether need rotation or temporary isolation of other tenants.
+- If using Cloudflare Email, assess blast radius according to account-level suppression/quota. production preview remains closed, only individual event can be queried after event investigation approval, cannot open email preview for evidence collection without bound.
 
-### 13.5 Doxxing、可信威胁或高度受限内容
+### 13.5 Doxxing, credible threat or highly restricted content
 
-- 立即阻止公开/通知传播，隔离附件，最小化可见 reviewer；不要在 Slack/issue 复制内容。
-- 按专业 policy 升级 Trust & Safety/法律；是否联系紧急服务/执法由有权限人员根据地点和可信度决定。
-- 保全必要 hash、时间、actor/site 和访问链；按法定流程处理，不无限保留全部内容。
+- Immediately block public/notify propagation, isolate attachment, minimize visible reviewer. do not copy content in Slack/issue.
+- Upgrade Trust & Safety/legal according to professional policy. whether contact emergency services/enforcement is decided by authorized personnel according to location and credibility.
+- Preserve necessary hash, time, actor/site and access chain. handle according to legal process, do not retain all content indefinitely.
 
 ### 13.6 Backup key loss/data corruption/admin lockout
 
-- 区分“密钥不可用”与“数据损坏”；停止覆盖最后可用备份和自动 rotation。
-- 使用双人 break-glass 取得短期恢复权限，所有命令/资源目标精确记录；不得直写 Better Auth password hash。
-- 恢复到新资源，先执行 schema/row/object/audit 验证和 deletion/suppression replay，再切 binding。
-- 演练必须覆盖“所有 owner TOTP/设备丢失”和“backup encryption key current/previous 均验证”。
+- Distinguish "key unavailable" from "data corruption". stop overwriting last available backup and automatic rotation.
+- Use two-person break-glass to obtain short-term recovery permission, precisely record all commands/resource targets. do not directly write Better Auth password hash.
+- Recover to new resource, first execute schema/row/object/audit verification and deletion/suppression replay, then switch binding.
+- Drills must cover "all owner TOTP/device lost" and "backup encryption key current/previous both verified".
 
-## 14. Breach assessment 与沟通
+## 14. Breach Assessment and Communication
 
-每次潜在 personal-data breach 记录：
+Each recorded potential personal-data breach:
 
-- 发生/发现时间、持续时间、原因和是否仍在发生。
-- 数据类别、敏感度、加密/可用性、记录与数据主体数量范围。
-- 受影响站点/地区、儿童/高风险人群、身份盗用/骚扰/财务/人身风险。
-- containment、恢复、后续保护和仍未知事项。
-- 各法规/合同通知阈值、时限、责任方与作出决定的人。
+- Occurrence/discovery time, duration, cause, and whether it is still occurring.
+- Data type, sensitivity, encryption/availability, and range of recorded data subject numbers.
+- Affected sites/regions, children/high-risk groups, identity theft/ harassment/ financial/ personal risks.
+- Containment, recovery, subsequent protection, and still unknown matters.
+- Notification thresholds, timelines, responsible parties, and decision-makers under various regulations/contracts.
 
-外部沟通只陈述已知事实、影响、用户可采取动作和下一更新时间；不虚假保证“没有数据泄漏”，也不泄露利用细节、其他租户或攻击内容。所有模板预先准备但由 incident/legal owner批准。
+External communication only states known facts, impact, user actions they can take, and next update time. it does not make false guarantees of "no data leakage," nor does it disclose exploitation details, other tenants, or attack content. All templates are pre-prepared but approved by the incident/legal owner.
 
-## 15. Resilience 与特殊失败
+## 15. Resilience and Special Failures
 
-### 15.1 管理员全部锁死
+### 15.1 All Admins Locked Out
 
-- 至少两个 owner、各自 TOTP；break-glass credential离线分片/保管并季度验证。
-- 恢复必须通过 Cloudflare Access/运维身份、双人批准、短 expiry 和 source restriction。
-- 使用 Better Auth 支持的 server/admin API 重置；禁止直接写 hash/account/session 表。
-- 成功后撤销 break-glass、强制 owner 重设 MFA、检查所有 security-critical audit。
+- At least two owners, each with TOTP. break-glass credentials are split and stored offline, with quarterly verification.
+- Recovery must be done through Cloudflare Access/operations identity, dual approval, short expiry, and source restriction.
+- Use Better Auth-supported server/admin API to reset. prohibit direct writing to hash/account/session tables.
+- After success, revoke break-glass, force owners to reset MFA, and check all security-critical audit logs.
 
-### 15.2 备份密钥丢失
+### 15.2 Lost Backup Key
 
-- backup key 与业务 envelope/signing key 分离；current/previous 加密版本均有定期 decrypt test。
-- escrow 访问需要双人且不会把完整 key 放入 ticket/log；记录 key version 和验证 checksum。
-- 无法解密的备份不能计入 RPO；backup freshness dashboard 必须使用最近一次成功 restore/decrypt evidence，而非仅 object timestamp。
+- Backup key is separated from business envelope/signing key. current and previous encrypted versions are regularly decrypted tested.
+- Escrow access requires dual persons and does not place the full key in a ticket/log. record key version and verify checksum.
+- Backup that cannot be decrypted cannot be counted toward RPO. the backup freshness dashboard must use the most recent successful restore/decrypt evidence, not just the object timestamp.
 
-### 15.3 恢复后 suppression 失效
+### 15.3 Suppression Fails After Recovery
 
-- 恢复 pipeline 默认 maintenance mode；若 deletion ledger/notification suppression/banned site/actor 任一无法加载，fail closed 不开放 public/notification traffic。
-- 重放后生成 `restored`, `suppressed`, `missing`, `conflict` counts；所有 conflict 人工处置。
-- 外部 provider delivery 不从备份的 `queued/sending` 状态直接重发；先 reconcile 或标记需要人工批准。
+- The recovery pipeline defaults to maintenance mode. if deletion ledger/notification suppression/banned site/actor any one cannot be loaded, fail closed does not open public/notification traffic.
+- After replay, generate `restored`, `suppressed`, `missing`, `conflict` counts. all conflicts are manually handled.
+- External provider delivery does not directly resend from the backup's `queued/sending` state. first reconcile or mark for manual approval.
 
-## 16. Governance 与验证证据
+## 16. Governance and Verification Evidence
 
-- 每季度审查 data inventory、retention、subprocessor、region、DSR exception 和 incident contact。
-- 每半年做 tabletop：跨租户 cache leak、signing key/SDK 供应链、恶意租户发信、doxxing/威胁、admin lockout 各轮换覆盖。
-- 每季度真实恢复到新资源，并验证 deletion/suppression replay、backup decrypt、audit digest 和不重发通知。
-- 每个事件/near miss 更新 [14-security-threat-model.md](./14-security-threat-model.md)、[15-abuse-and-trust-safety.md](./15-abuse-and-trust-safety.md) 和 [17-security-verification-plan.md](./17-security-verification-plan.md)。
-- 发布证据保存 build/deploy version、测试报告、approver、exceptions 和 expiry；不保存测试 secret 或生产 PII fixture。
+- Review data inventory, retention, subprocessor, region, DSR exception and incident contact quarterly.
+- Conduct tabletop exercises semi-annually: cross-tenant cache leak, signing key/SDK supply chain, malicious tenant email, doxxing/threat, and admin lockout each covered in turn.
+- Restore to new resources quarterly and verify deletion/suppression replay, backup decrypt, audit digest, and non-replay notification.
+- Update [14-security-threat-model.md](./14-security-threat-model.md), [15-abuse-and-trust-safety.md](./15-abuse-and-trust-safety.md), and [17-security-verification-plan.md](./17-security-verification-plan.md) for each event/near miss.
+- Store evidence including build/deploy version, test report, approver, exceptions, and expiry. do not store test secrets or production PII fixtures.
