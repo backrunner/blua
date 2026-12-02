@@ -1,4 +1,5 @@
-import { avatarHint, validateAvatarInput } from './avatar-input.js';
+import { commentImageHint, validateCommentImageInput } from './comment-image-input.js';
+import { COMMENT_IMAGE_TYPES } from '@blua/contracts/comment-media';
 import {
   commentImageBounds,
   commentImageSize,
@@ -2654,6 +2655,10 @@ export class BluaComments extends LitElement {
         ? (findView(this._threads, comment.replyToId)?.authorName ?? null)
         : null;
     const size = comment.imageDescription ? commentImageSize(comment) : undefined;
+    const imageUrl =
+      comment.status === 'published' && comment.imageDescription && this.apiMode
+        ? commentImageUrl(this.endpoint, this.siteKey, comment.id)
+        : undefined;
     const editingHere = this._editingId === comment.id;
     const replyingHere = this._replyTarget?.commentId === comment.id;
     const safeAuthorUrl = safeHttpUrl(comment.authorUrl);
@@ -2705,18 +2710,23 @@ export class BluaComments extends LitElement {
                   : html`
                       <div class="comment-content" part="content">${this.renderBody(comment)}</div>
                       ${
-                        comment.status === 'published' && comment.imageDescription && this.apiMode
-                          ? html`<img
-                              class="comment-image"
-                              part="image"
-                              loading="lazy"
-                              decoding="async"
-                              width=${ifDefined(size?.width)}
-                              height=${ifDefined(size?.height)}
-                              referrerpolicy="no-referrer"
-                              src=${commentImageUrl(this.endpoint, this.siteKey, comment.id)}
-                              alt=${comment.imageDescription}
-                            />`
+                        imageUrl
+                          ? html`<a
+                              href=${imageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title=${this.t('Open full-size image')}
+                              ><img
+                                class="comment-image"
+                                part="image"
+                                loading="lazy"
+                                decoding="async"
+                                width=${ifDefined(size?.width)}
+                                height=${ifDefined(size?.height)}
+                                referrerpolicy="no-referrer"
+                                src=${imageUrl}
+                                alt=${comment.imageDescription}
+                            /></a>`
                           : nothing
                       }
                     `
@@ -3027,17 +3037,17 @@ export class BluaComments extends LitElement {
           canAttach && imageOpen
             ? html`<div class="image-picker" id="blua-image-picker" part="image-picker">
                 <label class="image-field"
-                  ><span>${this.t('PNG file')}</span>
+                  ><span>${this.t('Image file')}</span>
                   <input
                     data-comment-image
                     type="file"
-                    accept="image/png"
+                    accept=${COMMENT_IMAGE_TYPES.join(',')}
                     aria-describedby="comment-image-hint"
                     ?disabled=${this._submitting}
                     @change=${async (e: Event) => {
                       const input = e.currentTarget as HTMLInputElement;
                       this._hasImage = Boolean(input.files?.length);
-                      if (!(await validateAvatarInput(input, this.t(avatarHint))))
+                      if (!(await validateCommentImageInput(input, this.t(commentImageHint))))
                         input.reportValidity();
                     }}
                 /></label>
@@ -3057,7 +3067,7 @@ export class BluaComments extends LitElement {
                     : nothing
                 }
                 <div class="image-footer">
-                  <small id="comment-image-hint">${this.t(avatarHint)}</small>
+                  <small id="comment-image-hint">${this.t(commentImageHint)}</small>
                   <button
                     class="text-button"
                     type="button"
@@ -3376,7 +3386,11 @@ export class BluaComments extends LitElement {
       descriptionInput?.reportValidity();
       return;
     }
-    if (file && imageInput && !(await validateAvatarInput(imageInput, this.t(avatarHint)))) {
+    if (
+      file &&
+      imageInput &&
+      !(await validateCommentImageInput(imageInput, this.t(commentImageHint)))
+    ) {
       imageInput.reportValidity();
       return;
     }
@@ -3455,11 +3469,7 @@ export class BluaComments extends LitElement {
     try {
       let image: CreateCommentPayload['image'];
       if (file && description) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        let data = '';
-        for (let i = 0; i < bytes.length; i += 8192)
-          data += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        image = { png: btoa(data), description };
+        image = { file, description };
       }
       if (client !== this._client) return;
       const response = await client.createComment(image ? { ...payload, image } : payload, {
@@ -3500,8 +3510,15 @@ export class BluaComments extends LitElement {
         this.showComposerError(
           'This site has reached its image limit. Remove the image to post the comment.',
         );
-      } else if (error instanceof BluaApiError && error.code === 'invalid_image') {
-        this.showComposerError(avatarHint);
+      } else if (
+        error instanceof BluaApiError &&
+        (error.code === 'invalid_image' || error.code === 'payload_too_large')
+      ) {
+        this.showComposerError(commentImageHint);
+      } else if (error instanceof BluaApiError && error.code === 'image_processing_unavailable') {
+        this.showComposerError(
+          'Image uploads are temporarily unavailable. Try again later or remove the image to post.',
+        );
       } else if (error instanceof BluaApiError && error.code === 'challenge_failed') {
         this.showComposerError('The anti-spam challenge failed — please try again.');
         this.resetTurnstile();

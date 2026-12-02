@@ -153,8 +153,8 @@
             "additionalProperties": false
           },
           "imageDescription": { "type": "string", "maxLength": 160 },
-          "imageWidth": { "type": "integer", "minimum": 1, "maximum": 512 },
-          "imageHeight": { "type": "integer", "minimum": 1, "maximum": 512 },
+          "imageWidth": { "type": "integer", "minimum": 1, "maximum": 1600 },
+          "imageHeight": { "type": "integer", "minimum": 1, "maximum": 1600 },
           "safeHtml": { "type": "string" },
           "plainText": { "type": "string" },
           "status": { "type": "string", "enum": ["published", "pending", "deleted"] },
@@ -509,6 +509,24 @@
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/CreateCommentRequest" }
+            },
+            "multipart/mixed": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "comment": {
+                    "type": "string",
+                    "description": "JSON CreateCommentRequest without an image field"
+                  },
+                  "description": { "type": "string", "minLength": 1, "maxLength": 160 },
+                  "image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG, PNG or WebP, up to 16 MiB and 50 megapixels"
+                  }
+                },
+                "required": ["comment", "description", "image"]
+              }
             }
           }
         },
@@ -545,12 +563,14 @@
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
             }
           },
+          "413": { "description": "Upload exceeds the comment or image size limit" },
           "429": {
             "description": "RFC 9457 problem response",
             "content": {
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
             }
-          }
+          },
+          "503": { "description": "Image processing is temporarily unavailable" }
         }
       }
     },
@@ -794,7 +814,7 @@
     },
     "/v1/sites/{siteKey}/comments/{id}/image": {
       "get": {
-        "summary": "Read the PNG of a publicly visible comment",
+        "summary": "Read a publicly visible comment image (WebP or legacy PNG)",
         "tags": ["Accounts"],
         "security": [],
         "parameters": [
@@ -803,8 +823,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Read the PNG of a publicly visible comment",
-            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+            "description": "Read a publicly visible comment image (WebP or legacy PNG)",
+            "content": {
+              "image/webp": { "schema": { "type": "string", "format": "binary" } },
+              "image/png": { "schema": { "type": "string", "format": "binary" } }
+            }
           }
         }
       }
@@ -820,7 +843,10 @@
         "responses": {
           "200": {
             "description": "Review a quarantined comment image",
-            "content": { "image/png": { "schema": { "type": "string", "format": "binary" } } }
+            "content": {
+              "image/webp": { "schema": { "type": "string", "format": "binary" } },
+              "image/png": { "schema": { "type": "string", "format": "binary" } }
+            }
           },
           "403": { "description": "Authorization or origin check failed" }
         }

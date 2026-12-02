@@ -14,7 +14,7 @@ Local rules check blocked terms and link counts. Manual review holds new submiss
 
 1. In **Comments**, filter by site and status or search by keyword.
 2. Read the submission and publish, reject or mark it as spam. Review an attached image before it becomes public.
-3. Allocate image capacity in the site policy. A comment can include one static PNG with a description, up to 256 KiB and 512 pixels on each axis. The approved image uses its description as alternative text.
+3. Allocate image capacity in the site policy. A comment can include one JPEG, PNG or WebP with a description. The server converts the first frame to a static WebP, removes metadata and stores only the compressed image for review. The approved image uses its description as alternative text.
 
 ## Replies and identity
 

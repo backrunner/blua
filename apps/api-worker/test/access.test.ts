@@ -352,9 +352,10 @@ describe('site roles and data ownership', () => {
       review = '/v1/admin' + path;
     expect((await call(a.path + path)).status).toBe(404);
     expect((await call(review, { cookie: readerSession, origin })).status).toBe(403);
-    expect(
-      new Uint8Array(await (await call(review, { cookie: owner, origin })).arrayBuffer()),
-    ).toEqual(png);
+    const reviewed = await call(review, { cookie: owner, origin });
+    expect(reviewed.headers.get('Content-Type')).toBe('image/webp');
+    const webp = new Uint8Array(await reviewed.arrayBuffer());
+    expect(String.fromCharCode(...webp.subarray(8, 12))).toBe('WEBP');
     expect((await create(image)).status).toBe(409);
     const update = await call(a.path + '/comments/' + comment.id, {
       method: 'PATCH',
@@ -375,16 +376,123 @@ describe('site roles and data ownership', () => {
       await call(a.path + '/bootstrap?pageKey=photo&view=compact')
     ).json<{ threads: { roots: unknown[] } }>();
     expect(feed.threads.roots[0]).toMatchObject({ id: comment.id, imageWidth: 1, imageHeight: 1 });
-    expect(new Uint8Array(await (await call(a.path + path)).arrayBuffer())).toEqual(png);
+    expect(new Uint8Array(await (await call(a.path + path)).arrayBuffer())).toEqual(webp);
     expect((await call(b.path + path)).status).toBe(404);
-    const data = await (
-      await call(a.path + '/account/export', { token: guestToken })
-    ).json<{ comments: { image: { base64: string } }[] }>();
-    expect(data.comments[0]?.image.base64).toBe(image.png);
+    const accountExport = async () =>
+      (await call(a.path + '/account/export', { token: guestToken })).json<{
+        comments: { image: { type: string; base64: string } }[];
+      }>();
+    expect((await accountExport()).comments[0]?.image).toMatchObject({
+      type: 'image/webp',
+      base64: btoa(String.fromCharCode(...webp)),
+    });
+    // Rows written before WebP adoption also exist in restored archives without object metadata.
+    const previous = await env.DATA_00.prepare('select image_key from comments where id=?')
+      .bind(comment.id)
+      .first<string>('image_key');
+    expect(previous).toMatch(/-webp$/);
+    if (!previous) throw new Error('The published comment must have a stored image key');
+    const legacy = previous.slice(0, -5);
+    await env.CONTENT.put(legacy, png);
+    await env.DATA_00.prepare(
+      'update comments set image_key=?, image_width=null, image_height=null where id=?',
+    )
+      .bind(legacy, comment.id)
+      .run();
+    const old = await call(a.path + path);
+    expect(old.headers.get('Content-Type')).toBe('image/png');
+    expect(new Uint8Array(await old.arrayBuffer())).toEqual(png);
+    expect((await call(review, { cookie: owner, origin })).headers.get('Content-Type')).toBe(
+      'image/png',
+    );
+    expect((await accountExport()).comments[0]?.image).toMatchObject({
+      type: 'image/png',
+      base64: image.png,
+    });
     expect((await moderate('rejected', 3)).status).toBe(200);
     expect((await call(a.path + path)).status).toBe(404);
     expect((await call(review, { cookie: owner, origin })).status).toBe(404);
     expect((await create(image)).status).toBe(201);
+  });
+
+  it('accepts a binary JPEG, replays across multipart boundaries and validates the complete upload', async () => {
+    const a = await site();
+    const photo = await (
+      await env.IMAGES.input(new Blob([png]).stream() as ReadableStream<Uint8Array>).output({
+        format: 'image/jpeg',
+      })
+    )
+      .response()
+      .blob();
+    const payload = {
+      page: { key: 'upload' },
+      content: { format: 'markdown', value: 'Photo' },
+      client: { sdkVersion: 'test' },
+    };
+    const key = crypto.randomUUID();
+    const upload = async (file: Blob, description: string, extraField = false) => {
+      const form = new FormData();
+      form.set('image', file, 'photo');
+      form.set('comment', JSON.stringify(payload));
+      form.set('description', description);
+      if (extraField) form.append('description', 'duplicate');
+      const encoded = new Response(form);
+      return call(a.path + '/comments', {
+        method: 'POST',
+        key,
+        body: await encoded.blob(),
+        type: (encoded.headers.get('Content-Type') ?? '').replace(
+          'multipart/form-data',
+          'multipart/mixed',
+        ),
+      });
+    };
+    expect((await upload(photo, '')).status).toBe(400);
+    expect((await upload(photo, 'flower', true)).status).toBe(400);
+    const created = await upload(photo, '花');
+    expect(created.status).toBe(201);
+    const entry = await created.json<{ disposition: string; comment: { id: string } }>();
+    expect(entry.disposition).toBe('pending');
+    expect(await (await upload(photo, '花')).json()).toEqual(entry);
+    expect((await upload(photo, 'garden')).status).toBe(409);
+    expect((await upload(new Blob([png]), '花')).status).toBe(409);
+    const review = await call('/v1/admin/comments/' + entry.comment.id + '/image', {
+      cookie: owner,
+      origin,
+    });
+    expect(review.headers.get('Content-Type')).toBe('image/webp');
+    const maintenance = { ...config, MAINTENANCE_MODE: '1', BACKUP_KEY: btoa('k'.repeat(32)) };
+    const backup = await call(
+      '/v1/admin/backups',
+      { method: 'POST', cookie: owner, origin },
+      maintenance,
+    );
+    expect(backup.status).toBe(201);
+    const { id } = await backup.json<{ id: string }>();
+    const archive = await call('/v1/admin/backups/' + id, { cookie: owner, origin }, maintenance);
+    // The importer recognizes the WebP key, then checks that its target is empty.
+    const restore = await call(
+      '/v1/admin/restore',
+      {
+        method: 'POST',
+        cookie: owner,
+        origin,
+        body: await archive.arrayBuffer(),
+      },
+      maintenance,
+    );
+    expect(await restore.json()).toMatchObject({ code: 'restore_requires_empty_target' });
+    expect(
+      (
+        await call(a.path + '/comments', {
+          method: 'POST',
+          key,
+          type: 'multipart/mixed; boundary=Test',
+          body: 'x',
+          length: String(17 * 1024 ** 2),
+        })
+      ).status,
+    ).toBe(413);
   });
 
   it('routes nested replies to their addressed recipient and scopes receipts to the inbox owner', async () => {

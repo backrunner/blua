@@ -37,6 +37,16 @@ const messages: Record<string, readonly [string, string]> = {
   ],
   'Remove image': ['移除图片', '画像を外す'],
   'Attach an image': ['添加配图', '画像を添付'],
+  'Open full-size image': ['查看大图', '大きい画像を開く'],
+  'Image uploads are temporarily unavailable. Try again later or remove the image to post.': [
+    '配图上传暂时不可用。请稍后重试，或移除图片后发表评论。',
+    '画像を一時的にアップロードできません。しばらく待って再試行するか、画像を外して投稿してください。',
+  ],
+  'Image file': ['图片文件', '画像ファイル'],
+  'JPEG, PNG or WebP. Up to 16 MiB, 50 megapixels and 12,000 pixels per side.': [
+    '支持 JPEG、PNG 和 WebP，最大 16 MiB、5000 万像素，单边最多 12,000 像素。',
+    'JPEG・PNG・WebP に対応。最大 16 MiB、5000 万画素、各辺 12,000 ピクセルまで。',
+  ],
   'PNG file': ['PNG 文件', 'PNG ファイル'],
   'Image description': ['图片说明', '画像の説明'],
   'This site has reached its image limit. Remove the image to post the comment.': [

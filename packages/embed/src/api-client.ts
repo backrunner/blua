@@ -108,7 +108,9 @@ export interface CreateCommentPayload {
   readonly parentId?: string | null | undefined;
   readonly replyToId?: string | null | undefined;
   readonly content: { readonly format: 'markdown'; readonly value: string };
-  readonly image?: { readonly png: string; readonly description: string };
+  readonly image?:
+    | { readonly png: string; readonly description: string }
+    | { readonly file: Blob; readonly description: string };
   readonly author?:
     { readonly displayName: string; readonly websiteUrl?: string | undefined } | undefined;
   readonly challenge?:
@@ -207,14 +209,16 @@ export function createBluaApiClient(config: BluaApiClientConfig) {
     const headers: Record<string, string> = { ...init.headers };
     // The gateway requires a non-form media type for cross-origin writes, even empty DELETEs.
     if (init.method !== 'GET') {
-      headers['Content-Type'] = 'application/json';
+      headers['Content-Type'] ??= 'application/json';
     }
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method: init.method,
       credentials: 'omit',
       headers,
       ...(init.signal ? { signal: init.signal } : {}),
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      ...(init.body !== undefined
+        ? { body: init.body instanceof Blob ? init.body : JSON.stringify(init.body) }
+        : {}),
     });
     if (!response.ok) {
       throw await normalizeError(response);
@@ -280,13 +284,38 @@ export function createBluaApiClient(config: BluaApiClientConfig) {
       );
     },
 
-    createComment(
+    async createComment(
       payload: CreateCommentPayload,
       options: CreateCommentOptions,
     ): Promise<ApiCreateCommentResponse> {
       const headers: Record<string, string> = { 'Idempotency-Key': options.idempotencyKey };
       if (options.guestToken !== undefined) {
         headers['Blua-Guest-Token'] = options.guestToken;
+      }
+      const { image, ...comment } = payload;
+      if (image && 'file' in image) {
+        // Blob parts let fetch send a selected file without buffering or decoding it in the host.
+        const boundary = 'blua-' + crypto.randomUUID();
+        const part = (name: string) =>
+          '--' + boundary + '\r\nContent-Disposition: form-data; name="' + name + '"';
+        headers['Content-Type'] = 'multipart/mixed; boundary=' + boundary;
+        const body = new Blob([
+          part('comment') + '\r\n\r\n',
+          JSON.stringify(comment),
+          '\r\n',
+          part('description') + '\r\n\r\n',
+          image.description,
+          '\r\n',
+          part('image') +
+            '; filename="attachment"\r\nContent-Type: application/octet-stream\r\n\r\n',
+          image.file,
+          '\r\n--' + boundary + '--\r\n',
+        ]);
+        return request<ApiCreateCommentResponse>('/comments', {
+          method: 'POST',
+          headers,
+          body,
+        });
       }
       return request<ApiCreateCommentResponse>('/comments', {
         method: 'POST',

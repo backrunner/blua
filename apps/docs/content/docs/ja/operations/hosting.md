@@ -48,6 +48,8 @@ pnpm --filter @blua/jobs-worker dev
 
 `PUBLIC_ORIGIN`、`CURSOR_SECRET`、`BETTER_AUTH_SECRET`、使用する Turnstile の認証情報を設定します。`/account`、`/api/auth`、`/v1`、`/embed.js` は同じゲートウェイのオリジンから配信します。
 
+コメント画像を受け付ける API Worker には `IMAGES` バインディングが必要です。アップロード時の変換はアカウントの画像変換枠に計上され、承認済み画像は R2 から配信されます。Docker では sharp がローカルで変換します。リバースプロキシ経由で 16 MiB の画像を受け付ける場合は、リクエストボディの上限を 17 MiB 以上に設定してください。[Cloudflare Images の課金](https://developers.cloudflare.com/images/optimization/binding/)
+
 ## 非公開オブジェクト
 
 どちらの Docker 構成でもオブジェクトは R2 に保存できます。`R2_ENDPOINT`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY` を一緒に設定します。移行時は書き込みと配信を停止し、`erased/` を含むすべてのオブジェクトをコピーします。件数とバイト数を確認してから切り替えます。

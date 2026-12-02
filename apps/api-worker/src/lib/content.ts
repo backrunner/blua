@@ -1,13 +1,21 @@
 import { sha256Hex } from './hash.js';
+// The key survives filesystem storage and archive restore without R2 metadata.
+export const storedImageType = (key: string) =>
+  key.endsWith('-webp') ? 'image/webp' : 'image/png';
 export async function writeCommentObject(
   env: Env,
   actor: string,
   content: string | Uint8Array<ArrayBuffer>,
 ) {
-  const key = 'bodies/' + (await sha256Hex(actor)) + '-' + crypto.randomUUID();
+  const key =
+    'bodies/' +
+    (await sha256Hex(actor)) +
+    '-' +
+    crypto.randomUUID() +
+    (typeof content === 'string' ? '' : '-webp');
   await env.CONTENT.put(key, content, {
     httpMetadata: {
-      contentType: typeof content === 'string' ? 'text/markdown; charset=utf-8' : 'image/png',
+      contentType: typeof content === 'string' ? 'text/markdown; charset=utf-8' : 'image/webp',
     },
   });
   return key;

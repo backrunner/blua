@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COMMENT_IMAGE_MAX_EDGE } from './comment-media.js';
 
 // Embeds can run on intranets, IPv4/IPv6 hosts and localhost as well as public DNS.
 const webUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
@@ -30,8 +31,8 @@ export const commentPublicSchema = z
       badge: z.string().min(1).max(40).optional(),
     }),
     imageDescription: z.string().max(160).optional(),
-    imageWidth: z.number().int().min(1).max(512).optional(),
-    imageHeight: z.number().int().min(1).max(512).optional(),
+    imageWidth: z.number().int().min(1).max(COMMENT_IMAGE_MAX_EDGE).optional(),
+    imageHeight: z.number().int().min(1).max(COMMENT_IMAGE_MAX_EDGE).optional(),
     safeHtml: z.string(),
     plainText: z.string(),
     status: z.enum(['published', 'pending', 'deleted']),

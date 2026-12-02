@@ -2,6 +2,7 @@
 // comment list plus the bootstrap payload the component hydrates from. This
 // module is SSR-safe — no browser globals anywhere.
 
+import { COMMENT_IMAGE_MAX_EDGE } from '@blua/contracts/comment-media';
 import { translate, localeFor } from './widget-messages.js';
 import type { ApiBootstrapResponse, ApiCommentPublic } from './api-client.js';
 import type { BluaThemeMode } from './theme.js';
@@ -73,8 +74,8 @@ export function commentImageSize(image: { imageWidth?: number; imageHeight?: num
     !Number.isInteger(imageHeight) ||
     imageWidth < 1 ||
     imageHeight < 1 ||
-    imageWidth > 512 ||
-    imageHeight > 512
+    imageWidth > COMMENT_IMAGE_MAX_EDGE ||
+    imageHeight > COMMENT_IMAGE_MAX_EDGE
   )
     return;
   const scale = Math.min(1, 420 / imageWidth, 320 / imageHeight);
@@ -85,14 +86,19 @@ export function commentImageSize(image: { imageWidth?: number; imageHeight?: num
 }
 
 export function commentImageUrl(endpoint: string, site: string, id: string) {
-  return (
+  const url =
     endpoint.replace(/\/+$/, '') +
     '/v1/sites/' +
     encodeURIComponent(site) +
     '/comments/' +
     encodeURIComponent(id) +
-    '/image'
-  );
+    '/image';
+  try {
+    if (/^https?:$/.test(new URL(url, 'https://blua.invalid').protocol)) return url;
+  } catch {
+    /* Invalid embed configuration. */
+  }
+  return undefined;
 }
 
 function renderSsrComment(
@@ -113,6 +119,10 @@ function renderSsrComment(
       // component; it is the only value here that is not escaped.
       `<div class="blua-ssr-content">${comment.safeHtml}</div>`;
   const size = commentImageSize(comment);
+  const url =
+    comment.status === 'published' && comment.imageDescription && endpoint
+      ? commentImageUrl(endpoint, site, comment.id)
+      : undefined;
   const dimensions = size ? ` width="${size.width}" height="${size.height}"` : '';
   const children =
     replies.length > 0
@@ -123,8 +133,8 @@ function renderSsrComment(
     `<header><span class="blua-ssr-author">${author}</span>` +
     `<time datetime="${escapeHtmlAttribute(comment.createdAt)}">${escapeHtmlText(comment.createdAt)}</time></header>` +
     body +
-    (comment.status === 'published' && comment.imageDescription && endpoint
-      ? `<img loading="lazy" decoding="async"${dimensions} style="${commentImageBounds}" referrerpolicy="no-referrer" src="${escapeHtmlAttribute(commentImageUrl(endpoint, site, comment.id))}" alt="${escapeHtmlAttribute(comment.imageDescription)}">`
+    (url && comment.imageDescription
+      ? `<a href="${escapeHtmlAttribute(url)}" target="_blank" rel="noopener noreferrer" title="${translate(locale, 'Open full-size image')}"><img loading="lazy" decoding="async"${dimensions} style="${commentImageBounds}" referrerpolicy="no-referrer" src="${escapeHtmlAttribute(url)}" alt="${escapeHtmlAttribute(comment.imageDescription)}"></a>`
       : '') +
     `</article>${children}</li>`
   );

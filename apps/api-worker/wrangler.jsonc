@@ -18,6 +18,7 @@
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     "TURNSTILE_SECRET": "1x0000000000000000000000000000000AA",
   },
+  "images": { "binding": "IMAGES" },
   "d1_databases": [
     {
       "binding": "CONTROL",

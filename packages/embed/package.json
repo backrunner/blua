@@ -50,6 +50,7 @@
     "pack:sdk": "pnpm build && node package-sdk.mjs"
   },
   "dependencies": {
+    "@blua/contracts": "workspace:*",
     "@blua/domain": "workspace:*",
     "lit": "3.3.3",
     "lucide": "1.28.0"

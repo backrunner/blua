@@ -13,7 +13,7 @@ Artalk is the functional reference for a self-hosted, multi-site comment service
 | Moderation | Private queue/search, versioned review actions, rules, HTTP classifier, LLM and Jev probabilities | Bulk review, labeled evaluations, appeals, feedback and model spend budgets |
 | Abuse | Turnstile, actor and network limits, timed network bans, account and actor restrictions | Distributed load and abuse-cost qualification |
 | Notifications | Personal reply inbox, read receipts and opted-in delivery via Cloudflare Email Sending, Resend, SMTP, Discord, Telegram and Bark | Production provider delivery, user-driven push pairing and thread subscriptions |
-| Media | Managed PNG avatars and one moderated PNG per comment, private object storage, site quotas and erasure | Additional image formats, lightbox and galleries |
+| Media | Managed PNG avatars and one moderated JPEG, PNG or WebP upload per comment, private object storage, site quotas and erasure | Lightbox and galleries |
 | Search | Site-scoped operator search over text, author, page key and status | Backend-native full-text indexes, ranking and CJK performance measurements |
 | Migration and backup | Encrypted Blua archive including relational records, original Markdown and avatar objects, with restore and deletion suppression | Artalk/Artrans converter with dry run, ID maps and reconciliation; large-installation restore drills |
 | Analytics | Page and reply counts, vote totals and storage health | Page-view de-duplication, page votes, analytics roles and optional coarse attribution |

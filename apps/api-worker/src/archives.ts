@@ -1,3 +1,4 @@
+import { base64 } from './lib/base64.js';
 import { controlSchema, dataSchema } from '@blua/db';
 import { getTableColumns, getTableName } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -44,18 +45,13 @@ const archiveSchema = z.strictObject({
     z
       .string()
       .regex(
-        /^(?:(?:avatars|erased)\/[0-9a-f-]{36}|bodies\/[0-9a-f]{64}-[0-9a-f-]{36}|profiles\/[0-9a-f]{64})$/,
+        /^(?:(?:avatars|erased)\/[0-9a-f-]{36}|bodies\/[0-9a-f]{64}-[0-9a-f-]{36}(?:-webp)?|profiles\/[0-9a-f]{64})$/,
       ),
     z.string(),
   ),
 });
 type Archive = z.infer<typeof archiveSchema>;
-function base64(bytes: Uint8Array) {
-  let value = '';
-  for (let i = 0; i < bytes.length; i += 8192)
-    value += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(value);
-}
+
 const unbase64 = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
 async function encryptionKey(secret: string) {
   const raw = unbase64(secret);

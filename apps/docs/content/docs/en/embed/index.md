@@ -26,7 +26,7 @@ order: 2
 
 Load the module once per page and place the element where the thread belongs. Update `page-key` when client-side navigation changes the article. See [framework integration](/docs/embed/frameworks) for components and SSR.
 
-The marker starts the runtime and the first comment request together within 600 px of the viewport. Each widget loads up to eight threads with one reply per thread. Readers can load the rest. Uploaded PNGs are limited to 512 × 512 pixels and 256 KiB. Attachments display at up to 420 × 320 CSS pixels and load near the viewport.
+The marker starts the runtime and the first comment request together within 600 px of the viewport. Each widget loads up to eight threads with one reply per thread. Readers can load the rest. Authors can attach a JPEG, PNG or WebP up to 16 MiB, 50 megapixels and 12,000 pixels per side. The server compresses it to a static WebP of at most 1,600 pixels on the long side and 768 KiB. Attachments display at up to 420 × 320 CSS pixels and load near the viewport. Select an attachment to view the larger image.
 
 ## iframe
 

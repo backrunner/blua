@@ -93,6 +93,41 @@ describe('createBluaApiClient', () => {
     expect(calls[0]?.headers['Content-Type']).toBe('application/json');
   });
 
+  it('sends binary attachments with the original bytes, description and guest credentials', async () => {
+    const comment = {
+      page: { key: 'photo' },
+      content: { format: 'markdown' as const, value: 'Photo' },
+      client: { sdkVersion: 'test' },
+    };
+    const bytes = new Uint8Array([0, 13, 10, 255]);
+    const client = createBluaApiClient({
+      ...config,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const type = headers.get('Content-Type') ?? '';
+        expect(type).toMatch(/^multipart\/mixed; boundary=/);
+        expect(headers.get('Idempotency-Key')).toBe('test-key');
+        expect(headers.get('Blua-Guest-Token')).toBe('test-token');
+        expect(init?.credentials).toBe('omit');
+        const form = await new Response(init?.body, {
+          headers: { 'Content-Type': type.replace('multipart/mixed', 'multipart/form-data') },
+        }).formData();
+        const metadata = form.get('comment');
+        expect(typeof metadata === 'string' && JSON.parse(metadata)).toEqual(comment);
+        expect(form.get('description')).toBe('夏の庭 🌷');
+        expect(new Uint8Array(await (form.get('image') as Blob).arrayBuffer())).toEqual(bytes);
+        return Response.json({});
+      },
+    });
+    await client.createComment(
+      { ...comment, image: { file: new Blob([bytes]), description: '夏の庭 🌷' } },
+      {
+        idempotencyKey: 'test-key',
+        guestToken: 'test-token',
+      },
+    );
+  });
+
   it('uses PUT for voting and DELETE for vote removal', async () => {
     const { fetchImpl, calls } = mockFetch(() => ({ status: 200, body: {} }));
     const client = createBluaApiClient({ ...config, fetchImpl });

@@ -16,6 +16,7 @@ import { createRoute, OpenAPIHono } from '@hono/zod-openapi';
 import { ZodError } from 'zod';
 import { HTTPException } from 'hono/http-exception';
 import { readLimitedBody } from './lib/request-body.js';
+import { readCommentUpload, type CommentAttachment } from './lib/image-upload.js';
 import { registerManagementContracts } from './management-contracts.js';
 import { registerAdmin } from './admin.js';
 import { registerAccounts } from './accounts.js';
@@ -35,6 +36,7 @@ import { validationFailedJson } from './lib/problem.js';
 interface AppVariables {
   requestId: string;
   guestIdentity?: GuestIdentity;
+  commentAttachment?: CommentAttachment;
 }
 
 export interface AppEnvironment {
@@ -114,6 +116,7 @@ function healthContext(context: {
 
 export interface ApiAppOptions {
   readonly turnstileVerifier?: CommentMutationDeps['turnstileVerifier'];
+  readonly openCommentImage?: CommentMutationDeps['openCommentImage'];
 }
 
 export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnvironment> {
@@ -157,13 +160,22 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
     return next();
   });
   app.use('/v1/sites/*', embedCorsMiddleware());
+  app.use('/v1/sites/:siteKey/comments', guardCommentWrite);
+  app.use('/v1/sites/:siteKey/comments/*', guardCommentWrite);
   app.use('*', async (c, next) => {
     const request = c.req.raw;
     // Binary readers apply their own larger limits after verifying ownership.
     if (request.body && c.req.path !== '/v1/admin/restore' && !c.req.path.endsWith('/avatar')) {
       const create = c.req.method === 'POST' && /^\/v1\/sites\/[^/]+\/comments$/.test(c.req.path);
-      const limit = 64 * 1024 + (create ? 4 * Math.ceil((256 * 1024) / 3) : 0);
-      c.req.raw = new Request(request, { body: await readLimitedBody(request, limit) });
+      const contentType = request.headers.get('Content-Type') ?? '';
+      if (create && /^multipart\/mixed\s*;/i.test(contentType)) {
+        const upload = await readCommentUpload(request, contentType);
+        c.set('commentAttachment', upload.attachment);
+        c.req.raw = upload.request;
+      } else {
+        const limit = 64 * 1024 + (create ? 4 * Math.ceil((256 * 1024) / 3) : 0);
+        c.req.raw = new Request(request, { body: await readLimitedBody(request, limit) });
+      }
     }
     await next();
   });
@@ -198,17 +210,15 @@ export function createApiApp(options: ApiAppOptions = {}): OpenAPIHono<AppEnviro
     return context.json(response, 503);
   });
 
-  app.use('/v1/sites/:siteKey/comments', guardCommentWrite);
-  app.use('/v1/sites/:siteKey/comments/*', guardCommentWrite);
   registerAccounts(app);
   registerReplyInbox(app);
   registerAdmin(app);
   registerCommentImages(app);
   registerPublicReadRoutes(app);
-  registerCommentMutationRoutes(
-    app,
-    options.turnstileVerifier ? { turnstileVerifier: options.turnstileVerifier } : undefined,
-  );
+  registerCommentMutationRoutes(app, {
+    turnstileVerifier: options.turnstileVerifier ?? siteverifyTurnstile,
+    ...(options.openCommentImage ? { openCommentImage: options.openCommentImage } : {}),
+  });
 
   registerManagementContracts(app);
   app.doc('/openapi.json', {

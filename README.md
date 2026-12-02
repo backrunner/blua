@@ -46,7 +46,7 @@ export COMPOSE_FILE=compose.yaml:compose.postgres.yaml
 docker compose up --build -d
 ```
 
-Both SQL backends can use a private Cloudflare R2 bucket. Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to select it. The local volume is the default object store. Avatars accept static PNGs up to 256 KiB and 512 × 512 pixels. The composer also accepts one PNG and a description per comment under the same limits. A moderator can preview the quarantined image and approve publication. The site owner sets its image quota under **Sites**. Upload, replacement and erasure use the same API on both backends. [Object storage and upgrades](.agents/10-cloudflare-operations.md)
+Both SQL backends can use a private Cloudflare R2 bucket. Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to select it. The local volume is the default object store. Avatars accept static PNGs up to 256 KiB and 512 × 512 pixels. A comment can include one JPEG, PNG or WebP with a description. Uploads can be up to 16 MiB, 50 megapixels and 12,000 pixels per side. The server saves a static WebP with metadata removed, at most 1,600 pixels on the long side and 768 KiB. A moderator can preview the quarantined image and approve publication. The site owner sets its image quota under **Sites**. Upload, replacement and erasure use the same API on both backends. [Object storage and upgrades](.agents/10-cloudflare-operations.md)
 
 Provision the owner once. Set and export `ACCOUNT_EMAIL` and `ACCOUNT_PASSWORD` in your shell using a secure prompt or password manager. The password must have at least 12 characters. Users can choose their nickname and default avatar in the account portal. Omit `--owner` when provisioning an ordinary password account.
 

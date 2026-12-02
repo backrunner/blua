@@ -77,14 +77,15 @@ assert.equal(created.disposition, 'pending');
 const commentImage = site + '/comments/' + created.comment.id + '/image';
 assert.equal((await call(commentImage)).status, 404);
 assert.equal((await call(admin + '/comments/' + created.comment.id + '/image')).status, 403);
-assert.deepEqual(
-  Buffer.from(
-    await (
-      await call(admin + '/comments/' + created.comment.id + '/image', 'GET', undefined, session)
-    ).arrayBuffer(),
-  ),
-  png,
+const reviewed = await call(
+  admin + '/comments/' + created.comment.id + '/image',
+  'GET',
+  undefined,
+  session,
 );
+assert.equal(reviewed.headers.get('Content-Type'), 'image/webp');
+const commentWebp = Buffer.from(await reviewed.arrayBuffer());
+assert.equal(commentWebp.toString('ascii', 8, 12), 'WEBP');
 assert.equal(
   (await json(await call(site + '/comments', 'POST', firstPost, once), 201)).comment.id,
   created.comment.id,
@@ -108,7 +109,7 @@ await json(
 );
 assert.equal((await bootstrap()).threads.roots[0].id, row.id);
 assert.equal((await bootstrap()).threads.roots[0].imageDescription, 'A garden flower');
-assert.deepEqual(Buffer.from(await (await call(commentImage)).arrayBuffer()), png);
+assert.deepEqual(Buffer.from(await (await call(commentImage)).arrayBuffer()), commentWebp);
 await json(
   await call(admin + '/actors/' + row.actor_id + '/status', 'PUT', { status: 'blocked' }, session),
   200,
@@ -153,7 +154,8 @@ assert.equal(
 const exported = await json(await call(site + '/account/export', 'GET', undefined, guest), 200);
 assert.equal(exported.comments[0].source_markdown, payload.content.value);
 assert.equal(exported.profile.avatar.base64, png.toString('base64'));
-assert.equal(exported.comments[0].image.base64, png.toString('base64'));
+assert.equal(exported.comments[0].image.type, 'image/webp');
+assert.equal(exported.comments[0].image.base64, commentWebp.toString('base64'));
 const original = await json(
   await call(site + '/comments/' + row.id + '/source', 'GET', undefined, guest),
   200,

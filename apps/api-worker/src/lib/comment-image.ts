@@ -1,20 +1,22 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnvironment } from '../app.js';
-import { AVATAR_BYTES } from './request-body.js';
+import { COMMENT_IMAGE_STORED_BYTES } from '@blua/contracts/comment-media';
+import { storedImageType } from './content.js';
 import { resolveSiteContext } from './site.js';
 
 async function imageResponse(env: Env, key: string | null | undefined, publicImage: boolean) {
-  const object = key && (await env.CONTENT.get(key));
+  if (!key) return new Response(null, { status: 404 });
+  const object = await env.CONTENT.get(key);
   if (
     !object ||
     !Number.isSafeInteger(object.size) ||
     object.size < 1 ||
-    object.size > AVATAR_BYTES
+    object.size > COMMENT_IMAGE_STORED_BYTES
   )
     return new Response(null, { status: 404 });
   return new Response(object.body, {
     headers: {
-      'Content-Type': 'image/png',
+      'Content-Type': storedImageType(key),
       'Content-Length': String(object.size),
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',

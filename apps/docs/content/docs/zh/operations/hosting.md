@@ -48,6 +48,8 @@ pnpm --filter @blua/jobs-worker dev
 
 配置正式的 `PUBLIC_ORIGIN`、`CURSOR_SECRET`、`BETTER_AUTH_SECRET` 及启用的 Turnstile 凭据。网关在同一来源提供 `/account`、`/api/auth`、`/v1` 和 `/embed.js`。
 
+评论配图上传需要 API Worker 的 `IMAGES` 绑定。上传转码计入账号的图片转换用量，审核通过后从 R2 读取成品。Docker 部署使用 sharp 在本机转码。如果前面有反向代理，并希望接收 16 MiB 的原图，请将请求体上限设为至少 17 MiB。[Cloudflare Images 计量说明](https://developers.cloudflare.com/images/optimization/binding/)
+
 ## 私有对象
 
 Docker 的两种 SQL 后端都可改用 R2。一起填写 `R2_ENDPOINT`、`R2_BUCKET`、`R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。迁移对象存储时暂停写入和后台投递，连同 `erased/` 记录复制整个对象库，核对数量和字节数后切换配置。

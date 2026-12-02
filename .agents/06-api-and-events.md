@@ -1,6 +1,6 @@
 # HTTP API and events
 
-An optional `image` on comment creation contains `png` (base64) and `description` (one to 160 characters). The comment and its image enter the review queue before publication. A site can set `imagesPerSite` to zero to disable new uploads. It defaults to 1,024 images. Each image is limited to 256 KiB and 512 × 512 pixels. The quota is checked in the same transaction as the comment.
+To attach one image, send a `multipart/mixed` body using form-data part dispositions. Include `comment` (the JSON comment without an image field), `image` (binary JPEG, PNG or WebP) and `description` (one to 160 characters). The existing JSON `image.png` and `image.description` fields accept legacy PNG inputs up to 256 KiB and 512 × 512 pixels. The comment and its image enter the review queue before publication. A site can set `imagesPerSite` to zero to disable new uploads. It defaults to 1,024 images. Binary sources are limited to 16 MiB, 50 megapixels and 12,000 pixels per side. New attachments are stored as still WebP up to 1,600 pixels on the long side and 768 KiB. The quota is checked in the same transaction as the comment.
 
 The public comment contracts and management operation catalog are available at `/openapi.json` and in apps/api-worker/openapi/openapi.json. All paths below are relative to the installation's public origin. The management routes require the designated owner's Better Auth session.
 
@@ -16,8 +16,8 @@ The public comment contracts and management operation catalog are available at `
 | PUT /v1/sites/{site}/account/avatar | Raw PNG, at most 512 × 512 pixels and 256 KiB. Returns a managed key. |
 | GET /v1/sites/{site}/account/export | Download the requester's site profile, authored comments and votes. |
 | POST /v1/sites/{site}/account/erasure | Create or retrieve a pending site erasure ticket. Returns 202. |
-| GET /v1/sites/{site}/comments/{id}/image | Return a PNG only while the article, thread and comment are public. |
-| GET /v1/admin/comments/{id}/image | Open an uploaded PNG for private review under the owner's session. |
+| GET /v1/sites/{site}/comments/{id}/image | Return the stored WebP or legacy PNG while the article, thread and comment are public. |
+| GET /v1/admin/comments/{id}/image | Open the stored WebP or legacy PNG for private review under the owner's session. |
 | DELETE /v1/sites/{site}/account/session | Revoke the current embed token. |
 | GET /v1/me, /v1/me/export | First-party session summary or cross-site personal export. |
 | POST /v1/me/connect, /v1/me/erasure | Consent to a site capability or request full account erasure. |

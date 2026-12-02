@@ -1,3 +1,4 @@
+import { base64 } from './lib/base64.js';
 import { hashGuestToken } from '@blua/domain';
 import { z } from 'zod';
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -6,7 +7,7 @@ import { currentSession, currentUser } from './auth.js';
 import { buildNewGuestIdentity, GUEST_TOKEN_HEADER } from './lib/guest.js';
 import { isActiveOrigin, resolveSiteContext } from './lib/site.js';
 import { publicOrigin } from './settings.js';
-import { readBody, eraseBodies } from './lib/content.js';
+import { readBody, eraseBodies, storedImageType } from './lib/content.js';
 import { AVATAR_BYTES } from './lib/request-body.js';
 import { readAvatar } from './lib/avatar.js';
 import { bearerActor, type SiteActor as Actor } from './lib/site-session.js';
@@ -48,13 +49,13 @@ function defaultName(user: { name: string; email: string }) {
     ? user.name.trim().slice(0, 80)
     : 'Member';
 }
-async function exportPng(env: Env, key: string) {
+async function exportImage(env: Env, key: string) {
   const file = await env.CONTENT.get(key);
   if (!file) return null;
   const data = new Uint8Array(await file.arrayBuffer());
   return {
-    type: 'image/png',
-    base64: btoa(Array.from(data, (b) => String.fromCharCode(b)).join('')),
+    type: storedImageType(key),
+    base64: base64(data),
   };
 }
 async function personalData(env: Env, actor: Actor) {
@@ -75,14 +76,14 @@ async function personalData(env: Env, actor: Actor) {
   return {
     profile: {
       ...actorProfile(actor),
-      avatar: actor.avatar_key ? await exportPng(env, avatarPrefix + actor.avatar_key) : null,
+      avatar: actor.avatar_key ? await exportImage(env, avatarPrefix + actor.avatar_key) : null,
     },
     siteId: actor.site_id,
     comments: await Promise.all(
       (comments?.results ?? []).map(
         async ({ content_key, image_key, source_markdown, ...row }) => ({
           ...row,
-          ...(typeof image_key === 'string' ? { image: await exportPng(env, image_key) } : {}),
+          ...(typeof image_key === 'string' ? { image: await exportImage(env, image_key) } : {}),
           source_markdown: await readBody(
             env,
             typeof content_key === 'string' ? content_key : null,
@@ -280,7 +281,7 @@ export function registerAccounts(app: OpenAPIHono<AppEnvironment>) {
     return c.json({
       name: user.name,
       email: user.email,
-      avatar: await exportPng(c.env, await profileKey(user.id)),
+      avatar: await exportImage(c.env, await profileKey(user.id)),
       sites: await Promise.all(results.map((a) => personalData(c.env, a))),
     });
   });

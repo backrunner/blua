@@ -9,6 +9,7 @@ import {
 } from '@blua/contracts';
 import { moderate } from '@blua/services';
 import { sanitizePng } from './lib/avatar.js';
+import { encodeCommentImage, type OpenCommentImage } from './lib/encode-comment-image.js';
 import { writeCommentObject } from './lib/content.js';
 import { bearerActor } from './lib/site-session.js';
 import { networkScope } from './lib/abuse.js';
@@ -74,7 +75,19 @@ const createCommentRoute = createRoute({
     params: siteParamsSchema,
     body: {
       required: true,
-      content: { 'application/json': { schema: createCommentRequestSchema } },
+      content: {
+        'application/json': { schema: createCommentRequestSchema },
+        'multipart/mixed': {
+          schema: z.object({
+            comment: z.string().describe('JSON CreateCommentRequest without an image field'),
+            description: z.string().trim().min(1).max(160),
+            image: z.string().openapi({
+              format: 'binary',
+              description: 'JPEG, PNG or WebP, up to 16 MiB and 50 megapixels',
+            }),
+          }),
+        },
+      },
     },
   },
   responses: {
@@ -82,6 +95,8 @@ const createCommentRoute = createRoute({
       description: 'Comment created (or idempotent replay)',
       content: { 'application/json': { schema: createCommentResponseSchema } },
     },
+    413: { description: 'Upload exceeds the comment or image size limit' },
+    503: { description: 'Image processing is temporarily unavailable' },
     ...problemResponses(400, 403, 404, 409, 429),
   },
 });
@@ -280,6 +295,7 @@ function projectComment(row: CommentDbRow, viewerVote?: 'up' | 'down' | null): C
 
 export interface CommentMutationDeps {
   readonly turnstileVerifier: TurnstileVerifier;
+  readonly openCommentImage?: OpenCommentImage;
 }
 
 export function registerCommentMutationRoutes(
@@ -289,6 +305,28 @@ export function registerCommentMutationRoutes(
   app.openapi(createCommentRoute, async (context) => {
     const { siteKey } = context.req.valid('param');
     const body = context.req.valid('json');
+    // The upload middleware has separated the attachment and validated the JSON part.
+    if (!('page' in body))
+      return context.json(
+        createApiProblem(context, {
+          status: 400,
+          code: 'invalid_image',
+          title: 'Invalid attachment',
+          detail: 'The attachment must include a comment.',
+        }),
+        400,
+      );
+    const attachment = context.get('commentAttachment');
+    if (attachment && body.image)
+      return context.json(
+        createApiProblem(context, {
+          status: 400,
+          code: 'invalid_image',
+          title: 'Only one image is allowed',
+          detail: 'Send one binary attachment or one inline PNG.',
+        }),
+        400,
+      );
 
     const resolved = await resolveSiteContext(context.env, siteKey, context.req.raw);
     if (!resolved) {
@@ -382,6 +420,14 @@ export function registerCommentMutationRoutes(
     const requestHash = await sha256Hex(
       canonicalJson({
         body,
+        ...(attachment
+          ? {
+              attachment: {
+                digest: await sha256Hex(await attachment.file.arrayBuffer()),
+                description: attachment.description,
+              },
+            }
+          : {}),
         origin: context.req.header('Origin') ?? '',
         token: context.req.header(GUEST_TOKEN_HEADER) ?? '',
       }),
@@ -552,17 +598,25 @@ export function registerCommentMutationRoutes(
         }),
         409,
       );
-    let png: Uint8Array<ArrayBuffer> | null = null;
-    if (body.image) {
+    let image: Awaited<ReturnType<typeof encodeCommentImage>> = null;
+    if (attachment || body.image) {
       if (!(await hasImageSpace())) return quotaProblem();
-      png = await sanitizePng(Uint8Array.from(atob(body.image.png), (ch) => ch.charCodeAt(0)));
-      if (!png)
+      let file: Blob | undefined = attachment?.file;
+      if (body.image) {
+        const png = await sanitizePng(
+          Uint8Array.from(atob(body.image.png), (ch) => ch.charCodeAt(0)),
+        );
+        if (png) file = new Blob([png], { type: 'image/png' });
+      }
+      if (file) image = await encodeCommentImage(file, context.env, deps.openCommentImage);
+      if (!image)
         return context.json(
           createApiProblem(context, {
             status: 400,
             code: 'invalid_image',
-            title: 'Invalid PNG',
-            detail: 'Use a static PNG up to 512 by 512 pixels and 256 KiB.',
+            title: 'Invalid comment image',
+            detail:
+              'Use a JPEG, PNG or WebP up to 16 MiB, 50 megapixels and 12,000 pixels per side.',
           }),
           400,
         );
@@ -588,7 +642,7 @@ export function registerCommentMutationRoutes(
     });
     const decision = await moderate(body.content.value, resolved.policy, context.env);
     const verdict =
-      png && decision.status === 'published'
+      image && decision.status === 'published'
         ? { status: 'pending' as const, reason: 'image_review' }
         : decision;
     const visible = verdict.status === 'published';
@@ -597,12 +651,13 @@ export function registerCommentMutationRoutes(
     const commentId = uuidv7();
     const rootId = parent ? (parent.rootId ?? parent.id) : commentId;
     const contentKey = await writeCommentObject(context.env, identity.actorId, body.content.value);
-    const imageKey = png ? await writeCommentObject(context.env, identity.actorId, png) : null;
+    const imageKey = image
+      ? await writeCommentObject(context.env, identity.actorId, image.bytes)
+      : null;
     const cleanup = async () => {
       await context.env.CONTENT.delete(contentKey);
       if (imageKey) await context.env.CONTENT.delete(imageKey);
     };
-    const imageHeader = png && new DataView(png.buffer, png.byteOffset, png.byteLength);
     const commentRow: CommentDbRow = {
       id: commentId,
       siteId: resolved.site.id,
@@ -618,9 +673,9 @@ export function registerCommentMutationRoutes(
       sourceMarkdown: '',
       contentKey,
       imageKey,
-      imageDescription: body.image?.description ?? null,
-      imageWidth: imageHeader?.getUint32(16) ?? null,
-      imageHeight: imageHeader?.getUint32(20) ?? null,
+      imageDescription: attachment?.description ?? body.image?.description ?? null,
+      imageWidth: image?.width ?? null,
+      imageHeight: image?.height ?? null,
       safeHtml: rendered.html,
       plainText: rendered.plainText,
       rendererVersion: MARKDOWN_RENDERER_VERSION,

@@ -14,6 +14,8 @@ Use Node 24 and the pinned pnpm version. Run pnpm install --frozen-lockfile, pnp
 
 Provision a control D1 database, a data D1 database, a private content R2 bucket shared by API and Jobs and the configured queue/DLQ. Deployments must bind real resource IDs. Development Wrangler configurations use local names and test challenge credentials. Create environment-specific configs, apply all control and data migrations, provision the owner, and bind the portal to the correct API service. Use a single HTTPS public gateway for /account, /api/auth, /v1 and /embed.js. Configure PUBLIC_ORIGIN, CURSOR_SECRET, BETTER_AUTH_SECRET, TURNSTILE_SECRET, TURNSTILE_SITE_KEY and optional BACKUP_KEY explicitly.
 
+The API uses the `IMAGES` binding to resize and encode comment attachments on upload. Each distinct transformation counts toward the account’s Images allowance. Readers fetch the saved WebP from private object storage after the public visibility check. Self-hosted installations perform the same conversion locally with sharp. [Cloudflare Images binding](https://developers.cloudflare.com/images/optimization/binding/)
+
 ### Updating the backrunner.blog deployment
 
 The four `apps/*/wrangler.production.jsonc` files bind the production resources. Run the following commands from the repository root. The admin gateway serves `https://blua.backrunner.blog`. The API, Jobs and Assets Workers use private Workers endpoints.

@@ -6,6 +6,8 @@ import { getRequestListener } from '@hono/node-server';
 import nodemailer from 'nodemailer';
 import { processOutbox, type DeliverySettings } from '@blua/services';
 import { createApiApp } from '../../api-worker/src/app.js';
+import { COMMENT_UPLOAD_BYTES } from '../../api-worker/src/lib/image-upload.js';
+import { openPrivateCommentImage } from './comment-image.js';
 import { clientAddress, resolveOriginPath, trustedProxyAddresses } from './client-address.js';
 import { fileBucket } from './objects.js';
 import { configuredR2 } from './r2.js';
@@ -23,6 +25,8 @@ await mkdir(directory, { recursive: true, mode: 0o700 });
 const origin = nonEmpty(process.env.PUBLIC_ORIGIN) ?? 'http://localhost:8080';
 process.env.ORIGIN = nonEmpty(process.env.ORIGIN) ?? origin;
 process.env.BLUA_TARGET = 'node';
+// The iframe gateway also goes through adapter-node's incoming body limit.
+process.env.BODY_SIZE_LIMIT ??= String(COMMENT_UPLOAD_BYTES);
 for (const key of ['CURSOR_SECRET', 'BETTER_AUTH_SECRET']) {
   if ((process.env[key]?.length ?? 0) < 32)
     throw new Error('Set ' + key + ' to a secret of at least 32 characters');
@@ -44,7 +48,7 @@ const env = {
 } as unknown as Env & DeliverySettings;
 if (Boolean(env.TURNSTILE_SITE_KEY) !== Boolean(env.TURNSTILE_SECRET))
   throw new Error('Set both Turnstile keys');
-const app = createApiApp();
+const app = createApiApp({ openCommentImage: openPrivateCommentImage });
 const proxies = trustedProxyAddresses(process.env.TRUSTED_PROXY_IPS);
 function dispatch(request: Request, address: string | undefined) {
   // Set the Fetch headers that both Hono and Better Auth read and clone.

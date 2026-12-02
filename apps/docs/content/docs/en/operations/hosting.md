@@ -48,6 +48,8 @@ For a remote deployment, provision control and data D1 databases, a private R2 c
 
 Configure `PUBLIC_ORIGIN`, `CURSOR_SECRET`, `BETTER_AUTH_SECRET` and the Turnstile credentials used by the deployment. Serve `/account`, `/api/auth`, `/v1` and `/embed.js` from the same gateway origin.
 
+Keep the API Worker’s `IMAGES` binding for comment uploads. Encoding uses the account’s image transformation allowance. Approved images are served from R2. Docker encodes locally with sharp. To accept the full 16 MiB photo size behind a reverse proxy, allow a request body of at least 17 MiB. [Cloudflare Images billing](https://developers.cloudflare.com/images/optimization/binding/)
+
 ## Private objects
 
 Both Docker SQL backends can store objects in R2. Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` together. To switch an existing object store, pause writes and delivery, copy the entire store including `erased/`, verify counts and bytes, then switch the configuration.

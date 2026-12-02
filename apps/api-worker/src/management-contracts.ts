@@ -24,7 +24,7 @@ const operations: Operation[] = [
   {
     method: 'get',
     path: site + '/comments/{id}/image',
-    summary: 'Read the PNG of a publicly visible comment',
+    summary: 'Read a publicly visible comment image (WebP or legacy PNG)',
     binaryOut: true,
     public: true,
   },
@@ -327,13 +327,12 @@ export function registerManagementContracts(app: OpenAPIHono<AppEnvironment>) {
           ...(op.binaryOut
             ? {
                 content: {
+                  ...(op.path.endsWith('/image') ? { 'image/webp': { schema: binary } } : {}),
                   [op.path.includes('avatars') ||
                   op.path.endsWith('/avatar') ||
                   op.path.endsWith('/image')
                     ? 'image/png'
-                    : 'application/octet-stream']: {
-                    schema: binary,
-                  },
+                    : 'application/octet-stream']: { schema: binary },
                 },
               }
             : op.output
